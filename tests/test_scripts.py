@@ -369,16 +369,21 @@ class ArgoThemeTests(unittest.TestCase):
     )
 
     def test_colors_map_by_role_and_hue(self):
-        self.assertEqual(theme.remap("#100f0f", "bg", False), theme.BG)
-        self.assertEqual(theme.remap("#dee6eb", "bg", False), theme.BG)
-        self.assertEqual(theme.remap("#495763", "text", False), theme.TEXT)
-        self.assertEqual(theme.remap("#8fa4b1", "text", False), theme.DIM)
-        self.assertEqual(theme.remap("#ccd6dd", "border", False), theme.BORDER)
-        self.assertEqual(theme.remap("#18be94", "text", False), theme.OK)
-        self.assertEqual(theme.remap("#e96d76", "text", False), theme.ERROR)
-        self.assertEqual(theme.remap("#f4c030", "text", False), theme.WARN)
-        self.assertEqual(theme.remap("#0dadea", "text", False), theme.BLUE)
-        self.assertEqual(theme.remap("rgba(73,87,99,.5)", "border", False), "rgba(58,67,80,0.5)")
+        cases = [
+            ("#100f0f", "bg", theme.BG),
+            ("#dee6eb", "bg", theme.BG),
+            ("#495763", "text", theme.TEXT),
+            ("#8fa4b1", "text", theme.DIM),
+            ("#ccd6dd", "border", theme.BORDER),
+            ("#18be94", "text", theme.OK),
+            ("#e96d76", "text", theme.ERROR),
+            ("#f4c030", "text", theme.WARN),
+            ("#0dadea", "text", theme.BLUE),
+            ("rgba(73,87,99,.5)", "border", "rgba(58,67,80,0.5)"),
+        ]
+        for color, role, expected in cases:
+            with self.subTest(color=color, role=role):
+                self.assertEqual(theme.remap(color, role, False), expected)
 
     def test_text_on_an_accent_button_goes_dark(self):
         css = theme.stylesheet(self.BUNDLE, b"font")
@@ -397,12 +402,13 @@ class ArgoThemeTests(unittest.TestCase):
         self.assertIn(f'[style^="color: rgb(24, 190, 148)"],[style*="; color: rgb(24, 190, 148)"]{{color:{theme.OK} !important}}', css)
 
     def test_the_configmap_is_the_one_argocd_server_mounts(self):
-        cm = yaml.safe_load((SCRIPTS.parent / "argocd" / "theme" / "argocd-styles-cm.yaml").read_text())
+        theme_dir = SCRIPTS.parent / "argocd" / "theme"
+        cm = yaml.safe_load((theme_dir / "argocd-styles-cm.yaml").read_text())
         values = yaml.safe_load((SCRIPTS.parent / "argocd" / "argocd-values.yaml").read_text())
         self.assertEqual(cm["metadata"], {"name": "argocd-styles-cm", "namespace": "argocd"})
         # The chart mounts argocd-styles-cm at /shared/app/custom itself.
         self.assertEqual(values["configs"]["cm"]["ui.cssurl"], "./custom/retro-crt.css")
         self.assertNotIn("volumes", values["server"])
         self.assertIn("retro-crt.css", cm["data"])
-        font = base64.b64encode((SCRIPTS.parent / "argocd" / "theme" / "terminus.woff2").read_bytes()).decode()
+        font = base64.b64encode((theme_dir / "terminus.woff2").read_bytes()).decode()
         self.assertIn(font, cm["data"]["retro-crt.css"])
