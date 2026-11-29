@@ -372,6 +372,47 @@ additionalPrometheusRulesMap:
               severity: critical
             annotations:
               summary: "{{ $labels.instance }} is at {{ $value | printf \"%.1f\" }} °C, past the Pi's 80 °C throttle point"
+      # bricktop (amd64): its CPU reads as coretemp, not thermal_zone0, so the
+      # Pi rules above miss it; its cooling is an AIO pump on the board's
+      # NCT6798D (nct6775, fan5) and two fans on an NZXT hub (bricktop-hub,
+      # brick-cicd-config bricktop/). The i9-9900K's TjMax is 100 °C.
+      - name: bricktop-cooling
+        rules:
+          - alert: BrickCPUHot
+            expr: max by (instance) (node_hwmon_temp_celsius{chip="platform_coretemp_0"}) > 85
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.instance }}'s CPU has been above 85 °C for 15 minutes ({{ $value | printf \"%.1f\" }} °C): check its pump and fans"
+          - alert: BrickCPUThrottling
+            expr: max by (instance) (node_hwmon_temp_celsius{chip="platform_coretemp_0"}) > 95
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "{{ $labels.instance }}'s CPU is at {{ $value | printf \"%.1f\" }} °C, near its 100 °C limit"
+          - alert: BricktopPumpStopped
+            expr: max by (instance) (node_hwmon_fan_rpm{chip=~"platform_nct6775_.*", sensor="fan5"}) < 500
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "bricktop's AIO pump (the board's fan5 header) reads {{ $value }} rpm: the CPU has no cooling"
+          - alert: BricktopHubFanStalled
+            expr: max by (fan) (bricktop_hub_fan_stalled) == 1
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "bricktop's hub fan {{ $labels.fan }} has a duty but reads 0 rpm (bricktop-hub has put the fans at 100%)"
+          - alert: BricktopHubStale
+            expr: time() - max(bricktop_hub_last_update_timestamp_seconds) > 300
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "bricktop-hub hasn't written its metrics for {{ $value | humanizeDuration }}: its fans aren't following the curve (sudo systemctl status bricktop-hub)"
   # Every *.brick name goes through the front door (front-door/). From
   # 2026-10-17 23:53 to 2026-10-19 it served Traefik's self-signed
   # certificate instead of Caddy's and nothing noticed: the caddy job
