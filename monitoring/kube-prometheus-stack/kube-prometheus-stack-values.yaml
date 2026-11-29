@@ -10,9 +10,57 @@ alertmanager:
       limits:
         memory: 128Mi
         cpu: 100m
+    # Stateless (2026-11-29): bricktop first (the amd64 i9, tainted
+    # chuck.io/amd64), then off brick2000; soft, so the Pis take it if bricktop is
+    # down. Never brick420 (no toleration for its taint).
+    tolerations:
+      - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+          - weight: 50
+            preference:
+              matchExpressions:
+                - {key: chuck.io/storage-node, operator: NotIn, values: ["true"]}
+
+# The operator (Prometheus itself stays with its volume on brick2000).
+prometheusOperator:
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+        - weight: 50
+          preference:
+            matchExpressions:
+              - {key: chuck.io/storage-node, operator: NotIn, values: ["true"]}
 
 grafana:
   enabled: true
+  # Stateless (2026-11-29): bricktop first (the amd64 i9, tainted
+  # chuck.io/amd64), then off brick2000; soft, so the Pis take it if bricktop is
+  # down. Never brick420 (no toleration for its taint).
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+        - weight: 50
+          preference:
+            matchExpressions:
+              - {key: chuck.io/storage-node, operator: NotIn, values: ["true"]}
   # Real value lives in monitoring/kube-prometheus-stack/grafana-admin-sealedsecret.yaml
   # (encrypted, safe to commit) — decrypted in-cluster by the sealed-secrets
   # controller into a plain Secret this only references by name.
@@ -257,6 +305,22 @@ prometheus:
         cpu: 1000m
 
 kube-state-metrics:
+  # Stateless (2026-11-29): bricktop first (the amd64 i9, tainted
+  # chuck.io/amd64), then off brick2000; soft, so the Pis take it if bricktop is
+  # down. Never brick420 (no toleration for its taint).
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+        - weight: 50
+          preference:
+            matchExpressions:
+              - {key: chuck.io/storage-node, operator: NotIn, values: ["true"]}
   resources:
     limits:
       memory: 100Mi
