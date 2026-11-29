@@ -25,6 +25,11 @@ master:
       memory: 256Mi
 
 worker:
+  # amd64 nodes too (NFD's image is multi-arch): a dongle can go anywhere.
+  tolerations:
+    - key: chuck.io/amd64
+      operator: Exists
+      effect: NoSchedule
   config:
     core:
       # Each node is rescanned every minute: a dongle moved between nodes is

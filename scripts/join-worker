@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Join a Raspberry Pi to the cluster as a k3s worker, idempotently.
+"""Join a Raspberry Pi or an amd64 box to the cluster as a k3s worker, idempotently.
 
     scripts/join-worker <host>            # do it
     scripts/join-worker <host> --dry-run  # only show what it would do
@@ -8,13 +8,18 @@ Runs from the workstation (KUBECONFIG pointing at the cluster), over SSH as
 zaphod with key login and passwordless sudo on <host>. It does the README's
 "AGENT NODE" steps, skipping any already done, so it's safe to re-run:
 
-1. preflight: SSH and passwordless sudo work, arm64
+1. preflight: SSH and passwordless sudo work, arm64 (a Pi) or x86_64;
+   curl installed (the k3s installer needs it)
 2. a case fan the firmware doesn't detect (CASE_FANS): its dtparams in
    config.txt, before step 3 so that reboot applies them; on a re-run they
    take effect at the next reboot
-3. memory cgroups on the kernel command line (reboots and waits if added)
+3. memory cgroups on the kernel command line (reboots and waits if added);
+   on amd64 there's no Pi firmware, so it only checks they're already on
 4. node-ip pinned to the host's IPv4 address in /etc/rancher/k3s/config.yaml
-   (added to an existing file, never replacing it)
+   (added to an existing file, never replacing it); an amd64 node also gets
+   AMD64_TAINT there, so nothing lands on it unless it tolerates the taint
+   (most images here are arm64 only). k3s applies node-taint when the node
+   registers, so it has to be there before step 7
 5. persistent journald, 4 days, size-capped by disk type
 6. monitor-radio rules: a known monitor-mode Wi-Fi dongle, plugged in here
    now or later, is named wlmon0 and left alone by NetworkManager, for
@@ -39,6 +44,8 @@ import sys
 import time
 from pathlib import Path
 
+ARCHES = {"aarch64": "arm64", "x86_64": "amd64"}  # uname -m: Kubernetes' name
+AMD64_TAINT = "chuck.io/amd64=true:NoSchedule"
 USER = "zaphod"
 SERVER = "brick420"  # the control plane, which holds the join token
 SERVER_URL = f"https://{SERVER}:6443"  # the API certificate covers the name
@@ -138,6 +145,20 @@ def journald_cap(root_device: str) -> str:
     return "1G" if root_device.startswith("/dev/mmcblk") else "2G"
 
 
+def with_node_taint(config: str, taint: str) -> str:
+    """config.yaml with `taint` in its node-taint list, keeping every other
+    line. Unchanged if it's already there."""
+    item = f'  - "{taint}"'
+    lines = config.splitlines()
+    if item in lines:
+        return config
+    if "node-taint:" in lines:
+        lines.insert(lines.index("node-taint:") + 1, item)
+    else:
+        lines += ["node-taint:", item]
+    return "\n".join(lines) + "\n"
+
+
 def with_node_ip(config: str, ip: str) -> str:
     """config.yaml with node-ip set to `ip`, keeping every other line."""
     lines = [l for l in config.splitlines() if not l.startswith("node-ip:")]
@@ -150,12 +171,19 @@ def with_node_ip(config: str, ip: str) -> str:
 
 def join(host: str, dry: bool, say) -> None:
     say(f"preflight on {host}")
-    arch = ssh(host, "uname -m").strip()
-    if arch != "aarch64":
-        raise Step(f"{host} is {arch}, not arm64")
+    machine = ssh(host, "uname -m").strip()
+    arch = ARCHES.get(machine)
+    if arch is None:
+        raise Step(f"{host} is {machine}, not arm64 or amd64")
     if run(["ssh", "-o", "BatchMode=yes", f"{USER}@{host}", "sudo -n true"]).returncode:
         raise Step(f"passwordless sudo doesn't work on {host} (add /etc/sudoers.d/zaphod-nopasswd)")
     version = cluster_version()
+    if run(["ssh", "-o", "BatchMode=yes", f"{USER}@{host}", "command -v curl"]).returncode:
+        say("install curl")
+        if not dry:
+            ssh(host, "sudo apt-get install -y -q curl >/dev/null")
+    else:
+        say("curl: already installed")
 
     fan = CASE_FANS.get(ssh(host, "hostname").strip())
     if fan:
@@ -167,8 +195,12 @@ def join(host: str, dry: bool, say) -> None:
             if not dry:
                 ssh(host, f"sudo cp {FIRMWARE_CONFIG} {FIRMWARE_CONFIG}.bak && sudo tee {FIRMWARE_CONFIG} >/dev/null",
                     input=with_case_fan(config, fan))
-    cmdline = ssh(host, "cat /boot/firmware/cmdline.txt")
-    if needs_cgroups(cmdline):
+    if arch == "amd64":
+        # A stock kernel has the memory controller on; there's no cmdline.txt.
+        if "memory" not in ssh(host, "cat /sys/fs/cgroup/cgroup.controllers").split():
+            raise Step("the memory cgroup controller is off; turn it on in the bootloader by hand")
+        say("memory cgroups: already on")
+    elif needs_cgroups(ssh(host, "cat /boot/firmware/cmdline.txt")):
         say("turn on memory cgroups and reboot")
         if not dry:
             ssh(host, "sudo sed -i '1 s/$/ cgroup_enable=memory cgroup_memory=1/' /boot/firmware/cmdline.txt")
@@ -187,13 +219,21 @@ def join(host: str, dry: bool, say) -> None:
 
     ip = ssh(host, "ip -4 -o route get 1.1.1.1").split(" src ")[1].split()[0]
     config = ssh(host, "sudo cat /etc/rancher/k3s/config.yaml 2>/dev/null || true")
+    new_config = config
     if f"node-ip: {ip}" in config.splitlines():
         say(f"node-ip: already {ip}")
     else:
         say(f"pin node-ip to {ip}")
-        if not dry:
-            ssh(host, "sudo install -d /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null",
-                input=with_node_ip(config, ip))
+        new_config = with_node_ip(new_config, ip)
+    if arch == "amd64":
+        if with_node_taint(new_config, AMD64_TAINT) == new_config:
+            say(f"node-taint: already {AMD64_TAINT}")
+        else:
+            say(f"taint the node {AMD64_TAINT}")
+            new_config = with_node_taint(new_config, AMD64_TAINT)
+    if new_config != config and not dry:
+        ssh(host, "sudo install -d /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null",
+            input=new_config)
 
     root = ssh(host, "findmnt -n -o SOURCE /").strip()
     want = JOURNALD.format(cap=journald_cap(root))
@@ -268,7 +308,7 @@ def join(host: str, dry: bool, say) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("host", help="the Pi's hostname (SSH as zaphod)")
+    parser.add_argument("host", help="the node's hostname (SSH as zaphod)")
     parser.add_argument("--dry-run", action="store_true", help="only show what would be done")
     args = parser.parse_args()
     prefix = "would: " if args.dry_run else ""

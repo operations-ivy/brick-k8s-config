@@ -24,7 +24,9 @@
 # It runs in the host's namespaces (nsenter into PID 1), with the host's ip,
 # ping and modprobe: privileged, hostPID. It tolerates every taint, so it runs
 # on brick420 too (its Wi-Fi carries the API server) and isn't evicted from a
-# node that has gone NotReady, which is when it's needed. The script is inline
+# node that has gone NotReady, which is when it's needed. It runs on arm64
+# nodes only: brcmfmac and wlan0 are the Pis'. An amd64 node (bricktop: Intel
+# Wi-Fi on wlo1) would fail every check and reload a driver it doesn't use. The script is inline
 # so a change to it rolls the pods; tests/test_wifi_watchdog.py runs it.
 apiVersion: apps/v1
 kind: DaemonSet
@@ -46,6 +48,8 @@ spec:
       hostNetwork: true
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
+      nodeSelector:
+        kubernetes.io/arch: arm64
       tolerations:
         - operator: Exists
       terminationGracePeriodSeconds: 5

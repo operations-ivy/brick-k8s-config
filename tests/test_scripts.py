@@ -199,6 +199,34 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(out, join_worker.with_node_ip(out, "192.0.2.5"))  # idempotent
         self.assertTrue(join_worker.with_node_ip("", "192.0.2.5").startswith("# IPv4 only"))
 
+    def test_node_taint_keeps_the_rest_of_the_config(self):
+        taint = join_worker.AMD64_TAINT
+        existing = "node-ip: 192.0.2.5\n"
+        out = join_worker.with_node_taint(existing, taint)
+        self.assertEqual(yaml.safe_load(out), {"node-ip": "192.0.2.5", "node-taint": [taint]})
+        self.assertEqual(join_worker.with_node_taint(out, taint), out)  # idempotent
+        # Added to a node-taint list that's already there, not a second key.
+        other = existing + 'node-taint:\n  - "x=y:NoExecute"\n'
+        self.assertEqual(yaml.safe_load(join_worker.with_node_taint(other, taint))["node-taint"],
+                         [taint, "x=y:NoExecute"])
+
+    def test_node_ip_then_taint_is_one_valid_config(self):
+        out = join_worker.with_node_taint(join_worker.with_node_ip("", "192.0.2.5"), join_worker.AMD64_TAINT)
+        self.assertEqual(yaml.safe_load(out),
+                         {"node-ip": "192.0.2.5", "node-taint": ["chuck.io/amd64=true:NoSchedule"]})
+
+    def test_arches_are_kubernetes_names(self):
+        self.assertEqual(join_worker.ARCHES, {"aarch64": "arm64", "x86_64": "amd64"})
+
+    def test_what_tolerates_the_amd64_taint(self):
+        # Multi-arch DaemonSets that must run on an amd64 node tolerate its taint.
+        toleration = {"key": join_worker.AMD64_TAINT.split("=")[0], "operator": "Exists", "effect": "NoSchedule"}
+        for values, section in (("monitoring/alloy/alloy-values.yaml", "controller"),
+                                ("nfd/nfd-values.yaml", "worker")):
+            with self.subTest(values=values):
+                config = yaml.safe_load((SCRIPTS.parent / values).read_text())
+                self.assertIn(toleration, config[section]["tolerations"])
+
     def test_case_fan_appends_once_and_replaces_old_values(self):
         fan = join_worker.CASE_FANS["brick666"]
         stock = "arm_64bit=1\n[pi5]\ndtoverlay=nospi10\n[all]\n"
