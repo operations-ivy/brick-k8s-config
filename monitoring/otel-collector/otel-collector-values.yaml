@@ -2,6 +2,23 @@ mode: deployment
 
 replicaCount: 1
 
+# Stateless (2026-11-29): bricktop first (the amd64 i9, tainted
+# chuck.io/amd64), then off brick2000; soft, so the Pis take it if bricktop is
+# down. Never brick420 (no toleration for its taint).
+tolerations:
+  - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+      - weight: 50
+        preference:
+          matchExpressions:
+            - {key: chuck.io/storage-node, operator: NotIn, values: ["true"]}
+
 # Core distribution is enough — otlp receiver, batch/memory_limiter
 # processors, otlp exporter are all in core, no contrib components needed.
 image:

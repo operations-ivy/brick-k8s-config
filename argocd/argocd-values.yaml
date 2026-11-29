@@ -8,14 +8,18 @@
 
 global:
   domain: argocd.brick.nozdormu.cloud
-  # Stateless, so it prefers the stateless worker (brick666) over the storage
-  # node; soft, so it can still fall back to brick2000.
+  # Stateless, so it prefers bricktop (the amd64 i9, 2026-11-29); soft, so
+  # the Pis take it if bricktop is down. The chart's soft nodeAffinity is one
+  # term, so the old off-brick2000 preference had to go.
   affinity:
     nodeAffinity:
       type: soft
       matchExpressions:
-        - key: chuck.io/storage-node
-          operator: DoesNotExist
+        - key: kubernetes.io/arch
+          operator: In
+          values: [amd64]
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
 
 configs:
   params:
