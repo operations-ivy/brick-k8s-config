@@ -673,6 +673,11 @@ KeePass). `argocd/`:
   one `Application` per workload there.
 - `apps/argocd.yaml`: Argo CD managing its own install (chart pinned there
   and in `validate.yaml`).
+- `theme/`: the UI's Retro CRT stylesheet (homelab-context `docs/theme.md`),
+  the ConfigMap `argocd-styles-cm` that argocd-server serves as `ui.cssurl`.
+  `scripts/argocd-theme` writes it from the UI bundle: every rule that sets a
+  color, remapped onto the palette, plus Terminus (`terminus.woff2`, OFL-1.1,
+  `OFL.txt`). Run it again after an Argo CD chart bump.
 
 The admin password hash and the server key are `argocd-secret`, a
 SealedSecret in brick-k8s-secrets (`argocd/`), so the chart doesn't create

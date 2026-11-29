@@ -33,6 +33,9 @@ configs:
     application.resourceTrackingMethod: annotation
     # Poll git every 3 minutes (GitHub can't reach the LAN for webhooks).
     timeout.reconciliation: 180s
+    # The Retro CRT theme (homelab-context docs/theme.md): argocd-styles-cm,
+    # written by scripts/argocd-theme, mounted under /shared/app/custom below.
+    ui.cssurl: ./custom/retro-crt.css
   secret:
     # argocd-secret (admin password hash, server key) is a SealedSecret in
     # brick-k8s-secrets/argocd/, so the login survives a rebuild from git.
@@ -56,6 +59,16 @@ server:
   resources:
     requests: {cpu: 50m, memory: 96Mi}
     limits: {memory: 256Mi}
+  # ui.cssurl's stylesheet. Optional, so the server still starts if the
+  # ConfigMap (cluster-manifests) isn't there yet.
+  volumes:
+    - name: styles
+      configMap:
+        name: argocd-styles-cm
+        optional: true
+  volumeMounts:
+    - name: styles
+      mountPath: /shared/app/custom
   ingress:
     enabled: true
     ingressClassName: traefik
