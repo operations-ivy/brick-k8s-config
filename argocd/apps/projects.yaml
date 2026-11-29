@@ -20,6 +20,7 @@ spec:
     - https://grafana-community.github.io/helm-charts
     - https://open-telemetry.github.io/opentelemetry-helm-charts
     - https://kubernetes-sigs.github.io/node-feature-discovery/charts
+    - https://nvidia.github.io/k8s-device-plugin
     - registry-1.docker.io/bitnamicharts
     - quay.io/strimzi-helm
     - https://charts.jenkins.io

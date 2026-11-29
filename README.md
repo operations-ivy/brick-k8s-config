@@ -68,6 +68,48 @@ workload opts in with the toleration once its image is multi-arch. On amd64,
 `join-worker` skips the Pi's `cmdline.txt` (a stock kernel has the memory
 cgroup on) and installs curl if it's missing.
 
+### GPU node (NVIDIA)
+
+bricktop has an RTX 2060 (#136). The cluster schedules it as `nvidia.com/gpu: 1`
+through NVIDIA's device plugin (`nvidia/`), which needs three things on the
+host first. Done on bricktop 2026-11-29 (Debian 13, Secure Boot off, so the
+DKMS module needs no signing):
+
+1. **Driver:** `non-free-firmware` in apt's sources (the GSP firmware is
+   there), then
+
+   ```bash
+   sudo apt-get install --no-install-recommends linux-headers-amd64 \
+     nvidia-kernel-dkms nvidia-smi libcuda1 libnvidia-ml1 libnvidia-cfg1 \
+     nvidia-persistenced libnvidia-encode1 libnvcuvid1
+   ```
+
+   The packages blacklist nouveau (`/etc/modprobe.d/nvidia-blacklists-nouveau.conf`).
+2. **NVIDIA Container Toolkit** from NVIDIA's apt repo (Debian has no
+   package): its key into `/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg`,
+   its `stable/deb` list into `/etc/apt/sources.list.d/`, then
+   `apt-get install nvidia-container-toolkit`.
+3. **Drain and reboot.** `nvidia-smi` shows the card, and k3s, finding
+   `/usr/bin/nvidia-container-runtime` when the agent starts, adds an
+   `nvidia` runtime to its containerd config. k3s already ships the `nvidia`
+   RuntimeClass.
+
+NFD labels a node with an NVIDIA GPU `feature.node.kubernetes.io/pci-10de.present=true`
+(`nfd/node-feature-rules.yaml`), and the device plugin's DaemonSet runs
+only there. A pod that wants the GPU asks for it:
+
+```yaml
+spec:
+  runtimeClassName: nvidia
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+  containers:
+    - name: app
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+```
+
 The manual steps, for when the scripts can't be used:
 
 1. Turn on memory cgroups. The Pi kernel disables them by default
@@ -324,8 +366,8 @@ retired.)
   **installed** (2026-10-12), for one job: label whichever node has a
   monitor-mode Wi-Fi dongle plugged in, `feature.node.kubernetes.io/wifi-monitor=true`
   (`nfd/node-feature-rules.yaml`), so a capture DaemonSet follows the dongle
-  between nodes within about a minute. It discovers only USB and applies only
-  that rule, so nodes don't collect NFD's default labels. The master stays
+  between nodes within about a minute. It discovers only USB and PCI display controllers, and applies only
+  its rules (this one and the GPU's, `pci-10de.present`), so nodes don't collect NFD's default labels. The master stays
   off brick420. The dongle's USB ID is also in `scripts/join-worker`
   (`MONITOR_RADIOS`), which names it `wlmon0` and keeps NetworkManager off it.
   Install:
@@ -337,6 +379,12 @@ retired.)
     --namespace node-feature-discovery -f nfd/nfd-values.yaml
   kubectl apply -f nfd/node-feature-rules.yaml
   ```
+
+- `nvidia/` — NVIDIA's [device plugin](https://github.com/NVIDIA/k8s-device-plugin)
+  (Argo CD app `nvidia-device-plugin`, chart 0.20.2) in the `nvidia`
+  namespace: a GPU node's card becomes `nvidia.com/gpu` (see GPU node, above).
+  It runs where NFD found an NVIDIA GPU, under the `nvidia` runtime.
+  For `scripts/validate`: `helm repo add nvdp https://nvidia.github.io/k8s-device-plugin`.
 
 - `strimzi/` and `kafka/` — Kafka on the cluster, through the
   [Strimzi](https://strimzi.io) operator (1.3.0, Kafka 4.3.1), both Argo CD

@@ -1,0 +1,26 @@
+# NVIDIA's device plugin (#136): makes a node's NVIDIA GPU schedulable as
+# nvidia.com/gpu, for pods that ask for one (with runtimeClassName: nvidia
+# and the node's tolerations). Today that is bricktop's RTX 2060.
+#
+# Placement follows the hardware: the chart's default affinity wants
+# feature.node.kubernetes.io/pci-10de.present=true, which our NFD sets on any
+# node with an NVIDIA display controller (nfd/node-feature-rules.yaml). The
+# node also needs the host driver and the NVIDIA Container Toolkit, which
+# k3s turns into its "nvidia" containerd runtime (README: GPU node).
+
+# The plugin talks to the driver through NVML, which only the nvidia runtime
+# puts in the container. k3s ships the RuntimeClass.
+runtimeClassName: nvidia
+
+# The chart's own two, plus bricktop's taint (the amd64 i9).
+tolerations:
+  - {key: CriticalAddonsOnly, operator: Exists}
+  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
