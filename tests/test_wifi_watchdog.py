@@ -141,11 +141,16 @@ class WatchdogScriptTest(unittest.TestCase):
 
 
 class WatchdogManifestTest(unittest.TestCase):
-    def test_runs_on_every_node_and_stays_on_a_notready_one(self):
+    def test_runs_on_every_pi_and_stays_on_a_notready_one(self):
         spec = daemonset()["spec"]["template"]["spec"]
         self.assertEqual(spec["tolerations"], [{"operator": "Exists"}])
         self.assertTrue(spec["hostPID"])
         self.assertTrue(container()["securityContext"]["privileged"])
+
+    def test_stays_off_amd64_nodes(self):
+        # brcmfmac and wlan0 are the Pis'; bricktop's Intel Wi-Fi is wlo1.
+        spec = daemonset()["spec"]["template"]["spec"]
+        self.assertEqual(spec["nodeSelector"], {"kubernetes.io/arch": "arm64"})
 
     def test_enters_the_hosts_namespaces(self):
         self.assertEqual(container()["command"][:3], ["nsenter", "-t", "1"])

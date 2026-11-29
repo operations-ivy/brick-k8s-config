@@ -251,9 +251,13 @@ alloy:
 
 controller:
   type: daemonset
-  # Every node has logs, the tainted control plane too.
+  # Every node has logs, the tainted control plane and amd64 nodes too
+  # (alloy's image is multi-arch).
   tolerations:
     - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: chuck.io/amd64
       operator: Exists
       effect: NoSchedule
   volumes:

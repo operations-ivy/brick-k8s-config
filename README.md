@@ -34,9 +34,9 @@ sudo k3s kubectl get nodes
 
 ## AGENT NODE (worker)
 
-On a fresh Raspberry Pi OS (64-bit) install with SSH key login and
-passwordless sudo, and a DHCP reservation for its address, one command does
-the steps below, skipping any already done (safe to re-run):
+On a fresh Raspberry Pi OS (64-bit) install, or Debian on an amd64 box, with
+SSH key login and passwordless sudo, and a DHCP reservation for its address,
+one command does the steps below, skipping any already done (safe to re-run):
 
 ```bash
 scripts/join-worker <host> --dry-run   # what it would do
@@ -56,6 +56,17 @@ A Pi 5 whose case fan the firmware doesn't detect (brick666's) is listed in
 `/boot/firmware/config.txt` (`dtparam=cooling_fan=on` and a quieter,
 always-on first level). Without them the fan never runs. By hand, append
 them under a final `[all]` and reboot.
+
+An amd64 node (bricktop, the first) joins with the taint
+`chuck.io/amd64=true:NoSchedule` in its `/etc/rancher/k3s/config.yaml`
+(`node-taint`, read only when the node registers), because most images here
+are built for arm64 only. Nothing lands on it unless it tolerates the taint:
+node-exporter (tolerates every `NoSchedule`), alloy and node-feature-discovery
+(a toleration in their values). wifi-watchdog stays off it
+(`kubernetes.io/arch: arm64`): it reloads the Pis' brcmfmac on `wlan0`. A
+workload opts in with the toleration once its image is multi-arch. On amd64,
+`join-worker` skips the Pi's `cmdline.txt` (a stock kernel has the memory
+cgroup on) and installs curl if it's missing.
 
 The manual steps, for when the scripts can't be used:
 
