@@ -52,7 +52,7 @@ REPOS = [
     "brick-games",
 ]
 # Every k3s node, by name (the router's DNS; validate --cluster checks the list).
-NODES = ["brick420", "brick2000", "brick666"]
+NODES = ["brick420", "brick2000", "brick666", "bricktop"]
 SSH_USER = "zaphod"
 DOCKER_SSH = os.environ.get("PRUNE_DOCKER_SSH", "")
 HUB = "https://hub.docker.com/v2"
