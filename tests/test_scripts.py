@@ -2,6 +2,7 @@
     python3 -m unittest discover -s tests -v
 """
 
+import base64
 import importlib.machinery
 import importlib.util
 import io
@@ -31,6 +32,7 @@ validate = load("validate", "validate")
 join_worker = load("join_worker", "join-worker")
 rebalance = load("rebalance", "rebalance")
 trial = load("trial_branch", "trial-branch")
+theme = load("argocd_theme", "argocd-theme")
 
 
 class PruneTests(unittest.TestCase):
@@ -356,3 +358,57 @@ class TrialBranchTests(unittest.TestCase):
               "spec": self.APP["spec"]}
         self.assertEqual([o["op"] for o in trial.patch(on, "main")], ["replace", "remove", "remove"])
         self.assertEqual([o["op"] for o in trial.patch(self.APP, "main")], ["replace"])
+
+
+class ArgoThemeTests(unittest.TestCase):
+    BUNDLE = (
+        'i.push([e.id,".layout{overflow:hidden}.theme-light .layout{background-color:#dee6eb}'
+        '.theme-dark .layout{background-color:#100f0f}@media (max-width:10px){.x{color:#e96d76}}",""]);'
+        "i.push([e.id,'.argo-button--base{color:#f8fbfb;background-color:#00a2b3}.status-icon--success"
+        "{color:#18be94}.a{font-family:\\'Heebo\\';border:1px solid rgba(73,87,99,.5)}',\"\"]);"
+    )
+
+    def test_colors_map_by_role_and_hue(self):
+        cases = [
+            ("#100f0f", "bg", theme.BG),
+            ("#dee6eb", "bg", theme.BG),
+            ("#495763", "text", theme.TEXT),
+            ("#8fa4b1", "text", theme.DIM),
+            ("#ccd6dd", "border", theme.BORDER),
+            ("#18be94", "text", theme.OK),
+            ("#e96d76", "text", theme.ERROR),
+            ("#f4c030", "text", theme.WARN),
+            ("#0dadea", "text", theme.BLUE),
+            ("rgba(73,87,99,.5)", "border", "rgba(58,67,80,0.5)"),
+        ]
+        for color, role, expected in cases:
+            with self.subTest(color=color, role=role):
+                self.assertEqual(theme.remap(color, role, False), expected)
+
+    def test_text_on_an_accent_button_goes_dark(self):
+        css = theme.stylesheet(self.BUNDLE, b"font")
+        self.assertIn(f".argo-button--base{{color:{theme.BG} !important;background-color:{theme.BLUE} !important}}", css)
+
+    def test_only_color_rules_are_kept_with_media_queries(self):
+        css = theme.stylesheet(self.BUNDLE, b"font")
+        self.assertIn(f".theme-dark .layout{{background-color:{theme.BG} !important}}", css)
+        self.assertIn(f"@media (max-width:10px){{.x{{color:{theme.ERROR} !important}}}}", css)
+        self.assertNotIn("overflow:hidden", css)
+        self.assertNotIn("Heebo", css)
+        self.assertIn("base64,Zm9udA==", css)
+
+    def test_the_inline_status_colors_are_overridden(self):
+        css = theme.stylesheet(self.BUNDLE, b"font")
+        self.assertIn(f'[style^="color: rgb(24, 190, 148)"],[style*="; color: rgb(24, 190, 148)"]{{color:{theme.OK} !important}}', css)
+
+    def test_the_configmap_is_the_one_argocd_server_mounts(self):
+        theme_dir = SCRIPTS.parent / "argocd" / "theme"
+        cm = yaml.safe_load((theme_dir / "argocd-styles-cm.yaml").read_text())
+        values = yaml.safe_load((SCRIPTS.parent / "argocd" / "argocd-values.yaml").read_text())
+        self.assertEqual(cm["metadata"], {"name": "argocd-styles-cm", "namespace": "argocd"})
+        # The chart mounts argocd-styles-cm at /shared/app/custom itself.
+        self.assertEqual(values["configs"]["cm"]["ui.cssurl"], "./custom/retro-crt.css")
+        self.assertNotIn("volumes", values["server"])
+        self.assertIn("retro-crt.css", cm["data"])
+        font = base64.b64encode((theme_dir / "terminus.woff2").read_bytes()).decode()
+        self.assertIn(font, cm["data"]["retro-crt.css"])

@@ -33,6 +33,10 @@ configs:
     application.resourceTrackingMethod: annotation
     # Poll git every 3 minutes (GitHub can't reach the LAN for webhooks).
     timeout.reconciliation: 180s
+    # The Retro CRT theme (homelab-context docs/theme.md): argocd-styles-cm,
+    # written by scripts/argocd-theme (argocd/theme/, in cluster-manifests).
+    # The chart already mounts that ConfigMap, optional, at /shared/app/custom.
+    ui.cssurl: ./custom/retro-crt.css
   secret:
     # argocd-secret (admin password hash, server key) is a SealedSecret in
     # brick-k8s-secrets/argocd/, so the login survives a rebuild from git.
