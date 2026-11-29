@@ -400,10 +400,9 @@ class ArgoThemeTests(unittest.TestCase):
         cm = yaml.safe_load((SCRIPTS.parent / "argocd" / "theme" / "argocd-styles-cm.yaml").read_text())
         values = yaml.safe_load((SCRIPTS.parent / "argocd" / "argocd-values.yaml").read_text())
         self.assertEqual(cm["metadata"], {"name": "argocd-styles-cm", "namespace": "argocd"})
-        self.assertEqual(values["server"]["volumes"][0]["configMap"]["name"], "argocd-styles-cm")
-        mount = values["server"]["volumeMounts"][0]["mountPath"]
+        # The chart mounts argocd-styles-cm at /shared/app/custom itself.
         self.assertEqual(values["configs"]["cm"]["ui.cssurl"], "./custom/retro-crt.css")
-        self.assertEqual(mount, "/shared/app/custom")
+        self.assertNotIn("volumes", values["server"])
         self.assertIn("retro-crt.css", cm["data"])
         font = base64.b64encode((SCRIPTS.parent / "argocd" / "theme" / "terminus.woff2").read_bytes()).decode()
         self.assertIn(font, cm["data"]["retro-crt.css"])
