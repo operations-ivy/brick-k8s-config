@@ -15,3 +15,22 @@ spec:
       matchExpressions:
         vendor: {op: In, value: ["0bda"]}           # Realtek
         device: {op: In, value: ["b812", "c811"]}   # RTL8822BU, RTL8821CU
+---
+# feature.node.kubernetes.io/pci-10de.present=true on any node with an NVIDIA
+# GPU (PCI vendor 10de, a VGA or 3D controller): the label the
+# nvidia-device-plugin chart's default affinity looks for (#136), so the
+# plugin follows the card to whichever node it's in.
+apiVersion: nfd.k8s-sigs.io/v1alpha1
+kind: NodeFeatureRule
+metadata:
+  name: nvidia-gpu
+spec:
+  rules:
+  - name: NVIDIA GPU
+    labels:
+      pci-10de.present: "true"
+    matchFeatures:
+    - feature: pci.device
+      matchExpressions:
+        vendor: {op: In, value: ["10de"]}
+        class: {op: In, value: ["0300", "0302"]}   # VGA, 3D controller

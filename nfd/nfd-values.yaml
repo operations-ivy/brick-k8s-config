@@ -41,7 +41,8 @@ worker:
       # Each node is rescanned every minute: a dongle moved between nodes is
       # relabelled within about a minute.
       sleepInterval: 60s
-      featureSources: [usb]
+      # usb for the Wi-Fi dongles, pci for NVIDIA GPUs (#136).
+      featureSources: [usb, pci]
       # "custom" with no custom rules here: no built-in labels at all. The
       # NodeFeatureRule objects still label.
       labelSources: [custom]
@@ -49,6 +50,9 @@ worker:
       usb:
         # Vendor-specific (ff) is where Wi-Fi dongles report themselves.
         deviceClassWhitelist: ["ff"]
+      pci:
+        # Display controllers only (03xx): all the GPU rule needs.
+        deviceClassWhitelist: ["03"]
   resources:
     requests:
       cpu: 5m
