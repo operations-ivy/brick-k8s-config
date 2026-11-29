@@ -200,7 +200,7 @@ def join(host: str, dry: bool, say) -> None:
         if "memory" not in ssh(host, "cat /sys/fs/cgroup/cgroup.controllers").split():
             raise Step("the memory cgroup controller is off; turn it on in the bootloader by hand")
         say("memory cgroups: already on")
-    elif needs_cgroups(cmdline := ssh(host, "cat /boot/firmware/cmdline.txt")):
+    elif needs_cgroups(ssh(host, "cat /boot/firmware/cmdline.txt")):
         say("turn on memory cgroups and reboot")
         if not dry:
             ssh(host, "sudo sed -i '1 s/$/ cgroup_enable=memory cgroup_memory=1/' /boot/firmware/cmdline.txt")
@@ -219,21 +219,21 @@ def join(host: str, dry: bool, say) -> None:
 
     ip = ssh(host, "ip -4 -o route get 1.1.1.1").split(" src ")[1].split()[0]
     config = ssh(host, "sudo cat /etc/rancher/k3s/config.yaml 2>/dev/null || true")
-    want = config
+    new_config = config
     if f"node-ip: {ip}" in config.splitlines():
         say(f"node-ip: already {ip}")
     else:
         say(f"pin node-ip to {ip}")
-        want = with_node_ip(want, ip)
+        new_config = with_node_ip(new_config, ip)
     if arch == "amd64":
-        if with_node_taint(want, AMD64_TAINT) == want:
+        if with_node_taint(new_config, AMD64_TAINT) == new_config:
             say(f"node-taint: already {AMD64_TAINT}")
         else:
             say(f"taint the node {AMD64_TAINT}")
-            want = with_node_taint(want, AMD64_TAINT)
-    if want != config and not dry:
+            new_config = with_node_taint(new_config, AMD64_TAINT)
+    if new_config != config and not dry:
         ssh(host, "sudo install -d /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null",
-            input=want)
+            input=new_config)
 
     root = ssh(host, "findmnt -n -o SOURCE /").strip()
     want = JOURNALD.format(cap=journald_cap(root))

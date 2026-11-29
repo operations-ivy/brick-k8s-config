@@ -220,11 +220,12 @@ class JoinWorkerTests(unittest.TestCase):
 
     def test_what_tolerates_the_amd64_taint(self):
         # Multi-arch DaemonSets that must run on an amd64 node tolerate its taint.
-        key = join_worker.AMD64_TAINT.split("=")[0]
-        alloy = yaml.safe_load((SCRIPTS.parent / "monitoring" / "alloy" / "alloy-values.yaml").read_text())
-        nfd = yaml.safe_load((SCRIPTS.parent / "nfd" / "nfd-values.yaml").read_text())
-        for tolerations in (alloy["controller"]["tolerations"], nfd["worker"]["tolerations"]):
-            self.assertIn({"key": key, "operator": "Exists", "effect": "NoSchedule"}, tolerations)
+        toleration = {"key": join_worker.AMD64_TAINT.split("=")[0], "operator": "Exists", "effect": "NoSchedule"}
+        for values, section in (("monitoring/alloy/alloy-values.yaml", "controller"),
+                                ("nfd/nfd-values.yaml", "worker")):
+            with self.subTest(values=values):
+                config = yaml.safe_load((SCRIPTS.parent / values).read_text())
+                self.assertIn(toleration, config[section]["tolerations"])
 
     def test_case_fan_appends_once_and_replaces_old_values(self):
         fan = join_worker.CASE_FANS["brick666"]
