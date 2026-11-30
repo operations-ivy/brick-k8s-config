@@ -1,6 +1,8 @@
-# More hands for the 480p backlog (the user, 2026-11-14): brick666 converts too.
+# More hands for the 480p backlog (the user, 2026-11-14). Since 2026-11-30 the
+# workers run on bricktop (the user: heavy compute runs some pods there; an
+# i9 with 16 threads, against a Pi's 2x real time).
 # convert-server.py on brick2000 hands out videos from the end of the backlog;
-# convert-worker.sh on brick666 fetches each one, converts it with
+# convert-worker.sh on bricktop fetches each one, converts it with
 # convert-480p.sh's own encode and sends the copy back. The CronJob skips
 # what a worker has claimed. The same worker runs anywhere that can reach the
 # server: the laptop runs it in Docker over `kubectl port-forward`. Scale the
@@ -93,9 +95,9 @@ metadata:
   name: movies-convert-worker
   namespace: media
 spec:
-  # 0 since 2026-11-16 (the user): brick2000 converts the rest of the backlog
-  # slowly on its own. Set to 1 to bring brick666 back in.
-  replicas: 0
+  # Two on bricktop, six threads each: twelve of its sixteen, so its other
+  # pods keep room. 0 to leave the backlog to the CronJob on brick2000.
+  replicas: 2
   selector:
     matchLabels:
       app: movies-convert-worker
@@ -105,9 +107,14 @@ spec:
         app: movies-convert-worker
     spec:
       priorityClassName: media-batch
-      # brick666: a Pi 5 that's otherwise nearly idle.
       nodeSelector:
-        kubernetes.io/hostname: brick666
+        kubernetes.io/hostname: bricktop
+      # bricktop is tainted amd64; the ffmpeg image is multi-arch.
+      tolerations:
+        - key: chuck.io/amd64
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -128,9 +135,7 @@ spec:
             - name: WORK
               value: /work
             - name: THREADS
-              # Two: four held brick666 at 84.5 °C and throttling, its fan
-              # already at full speed (2026-11-14).
-              value: "2"
+              value: "6"
           volumeMounts:
             - name: scripts
               mountPath: /scripts
@@ -145,8 +150,8 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: "2", memory: 2Gi}
+            requests: {cpu: "1", memory: 512Mi}
+            limits: {cpu: "6", memory: 3Gi}
       volumes:
         - name: scripts
           configMap:

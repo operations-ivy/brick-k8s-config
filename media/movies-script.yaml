@@ -13,6 +13,8 @@ data:
     # same there at a quarter of the size. Run by media/movies-cronjob.yaml.
     #
     # - Done once: a copy that exists is skipped, so each run only does new files.
+    #   A copy with a <copy>.redo marker (X.mp4.redo) is made again: the old one
+    #   stays until the new one replaces it, then the marker is removed.
     # - Whole or not at all: ffmpeg writes a dotted .part file, renamed when done.
     # - A file still being copied in (changed in the last $SETTLE seconds) waits
     #   for the next run.
@@ -108,7 +110,7 @@ data:
         out="$DST/$(output_rel "$rel")"
         owner=${OWNER[$(name_key "$rel")]}
         [[ $owner != "$rel" ]] && echo "same name: $rel -> ${out#"$DST"/} ($owner keeps ${owner%.*}.mp4)"
-        if [ -e "$out" ]; then present=$((present + 1)); continue; fi
+        if [ -e "$out" ] && [ ! -e "$out.redo" ]; then present=$((present + 1)); continue; fi
         [ -e "$out.failed" ] && continue
         # Claimed by a worker on another node (convert-server.py), within 6 hours.
         claim="$DST/.claims/$(printf '%s' "$rel" | sha1sum | cut -c1-40)"
@@ -123,6 +125,7 @@ data:
         start=$(date +%s)
         if encode "$in" "$part" -map '0:s?' -c:s mov_text || encode "$in" "$part" -sn; then
             mv -f "$part" "$out"
+            rm -f "$out.redo"
             converted=$((converted + 1))
             echo "done: $rel ($(($(date +%s) - start)) s, $(($(stat -c %s "$out") >> 20)) MB)"
         else
@@ -158,6 +161,10 @@ data:
         PUT  /done/<id>    the finished 480p copy: written as a dotted .part, then renamed
         POST /fail/<id>    ffmpeg couldn't convert it: a .failed marker, like convert-480p.sh's
         GET  /health
+
+    A copy with a <copy>.redo marker beside it (X.mp4.redo) is converted again:
+    it stays in place until the new one replaces it, so nothing goes missing in
+    between, and the marker goes with the old copy. convert-480p.sh does the same.
 
     A claim is a file in $DST/.claims named by the sha1 of the video's path under
     $SRC; convert-480p.sh skips claimed videos too, so no video is converted twice.
@@ -213,21 +220,32 @@ data:
         return DST / path.with_name(path.name + ".mp4")
 
 
+    def redo(out: Path) -> Path:
+        """The marker asking for out to be converted again."""
+        return out.with_name(out.name + ".redo")
+
+
+    def has_copy(out: Path) -> bool:
+        """A 480p copy that stays: it exists and isn't marked .redo."""
+        return out.exists() and not redo(out).exists()
+
+
     def claimed(rel: str, now: float) -> bool:
         claim = DST / ".claims" / claim_id(rel)
         return claim.exists() and now - claim.stat().st_mtime < CLAIM_HOURS * 3600
 
 
     def pending(now: float) -> list[str]:
-        """Videos with no 480p copy, no .failed marker, no claim and not being
-        converted by the CronJob (its dotted .part), newest-name first."""
+        """Videos with no 480p copy (or one marked .redo), no .failed marker, no
+        claim and not being converted by the CronJob (its dotted .part),
+        newest-name first."""
         todo = []
         for path in SRC.rglob("*"):
             if not is_video(path):
                 continue
             rel = str(path.relative_to(SRC))
             out = output(rel)
-            if (out.exists() or out.with_name(out.name + ".failed").exists()
+            if (has_copy(out) or out.with_name(out.name + ".failed").exists()
                     or out.with_name(f".{out.name}.part").exists() or claimed(rel, now)
                     or now - path.stat().st_mtime < SETTLE):
                 continue
@@ -338,7 +356,8 @@ data:
                 part.unlink(missing_ok=True)
                 self.reply(400)
                 return
-            part.rename(out)
+            part.rename(out)  # over an old copy marked .redo, in one step
+            redo(out).unlink(missing_ok=True)
             release(cid)
             print(f"done: {rel} ({length >> 20} MB)", flush=True)
             self.reply(200)
