@@ -114,20 +114,22 @@ class PruneTests(unittest.TestCase):
 
     def test_a_parked_node_is_skipped_not_a_failure(self):
         seen = []
-        code, out, _, _ = self._main([], {}, lambda n: seen.append(n) or {}, parked={"brick666"})
+        parked = prune.NODES[0]
+        code, out, _, _ = self._main([], {}, lambda n: seen.append(n) or {}, parked={parked})
         self.assertEqual(code, 0)
-        self.assertNotIn("brick666", seen)
+        self.assertNotIn(parked, seen)
         self.assertIn("skipped: cordoned and NotReady", out)
 
     def test_dev_only_skips_a_parked_node(self):
+        parked = prune.NODES[0]
         out = io.StringIO()
         with (mock.patch.object(prune, "old_dev_tags", return_value=set()),
               mock.patch.object(prune, "node_images", return_value={}) as node_images,
-              mock.patch.object(prune, "parked_nodes", return_value={"brick666"}),
+              mock.patch.object(prune, "parked_nodes", return_value={parked}),
               redirect_stdout(out)):
             self.assertEqual(prune.prune_dev(apply=False), 0)
-        self.assertNotIn(mock.call("brick666"), node_images.call_args_list)
-        self.assertIn("brick666 skipped", out.getvalue())
+        self.assertNotIn(mock.call(parked), node_images.call_args_list)
+        self.assertIn(f"{parked} skipped", out.getvalue())
 
     def test_parked_means_cordoned_and_not_ready(self):
         def node(unschedulable, ready):
