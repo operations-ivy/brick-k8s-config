@@ -385,6 +385,19 @@ data:
         <g fill="#326ce5"><rect x="67" y="37" width="58" height="4"/><rect x="67" y="49" width="46" height="4"/><rect x="67" y="61" width="66" height="4"/><rect x="67" y="73" width="40" height="4"/><rect x="67" y="85" width="54" height="4"/><rect x="67" y="97" width="48" height="4"/></g>
         <g fill="#c6ccd3"><rect x="150" y="37" width="26" height="4"/><rect x="190" y="37" width="30" height="4"/><rect x="150" y="49" width="22" height="4"/><rect x="190" y="49" width="30" height="4"/><rect x="150" y="61" width="26" height="4"/><rect x="190" y="61" width="24" height="4"/><rect x="150" y="73" width="20" height="4"/><rect x="190" y="73" width="30" height="4"/><rect x="150" y="85" width="26" height="4"/><rect x="190" y="85" width="26" height="4"/><rect x="150" y="97" width="22" height="4"/><rect x="190" y="97" width="30" height="4"/></g>
       </symbol>
+      <symbol id="m-lidlesseye" viewBox="0 0 240 114">
+        <rect width="240" height="114" fill="#050608"/>
+        <rect x="8" y="8" width="224" height="98" fill="#10141a" stroke="#1e2630"/>
+        <path d="M8 84l40-22 30 14 46-30 52 26 56-18v36H8z" fill="#1a222c"/>
+        <path d="M8 96l60-14 44 8 70-20 50 10v22H8z" fill="#232d38"/>
+        <circle cx="186" cy="34" r="9" fill="#2a3440"/>
+        <circle cx="20" cy="20" r="4" fill="#e8322c"/>
+        <rect x="28" y="18" width="22" height="4" fill="#e8dcc4"/>
+        <rect x="176" y="18" width="48" height="4" fill="#8a96a3"/>
+        <g fill="none" stroke="#e8dcc4" stroke-width="1.400">
+          <path d="M16 36v-8h8M224 36v-8h-8M16 90v8h8M224 90v8h-8"/>
+        </g>
+      </symbol>
     </svg>
 
     <main>
@@ -426,6 +439,10 @@ data:
           "Watches for Bluetooth trackers and gadgets nearby",
           "Compares what it hears with what's usual, and raises alerts",
           "Watches for Wi-Fi attacks and unexpected port forwards"]},
+        {id: "lidlesseye", name: "lidlesseye camera", glaze: "#e8322c", on: "#fff", points: [
+          "The Pi Zero camera's live picture, about 2 seconds behind",
+          "Plays in any browser (HLS), 1080p at 15 fps",
+          "Says so plainly when the camera is off"]},
         {id: "presto", name: "Presto photos", glaze: "#05d9e8", on: "#022a2e", points: [
           "Sends photos from a phone to the Presto's slideshow",
           "Shows exactly how each one will look on its screen",
