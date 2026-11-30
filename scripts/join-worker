@@ -67,6 +67,8 @@ MONITOR_RADIOS = (
     ("0bda", "b812"),  # Realtek RTL8822BU (rtw88_8822bu), 2x2, the one in brick666
     ("0bda", "c811"),  # Realtek RTL8821CU (rtw88_8821cu)
 )
+# Their drivers, reloaded after the firmware goes in.
+RADIO_DRIVERS = ("rtw88_8822bu", "rtw88_8821cu")
 # The Debian package with the dongles' firmware (rtw88/rtw8821c_fw.bin and
 # rtw8822b_fw.bin). Without it the driver loads but never binds, so there's no
 # wlmon0 (bricktop, 2026-11-29). In Debian's non-free-firmware component.
@@ -277,7 +279,7 @@ def join(host: str, dry: bool, say) -> None:
             ssh(host, f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q {RADIO_FIRMWARE} >/dev/null")
             # A dongle that's already in probed without firmware: reload its
             # driver so it binds (and udev names it wlmon0).
-            ssh(host, "for m in rtw88_8821cu rtw88_8822bu; do lsmod | grep -q \"^$m \" && "
+            ssh(host, f"for m in {' '.join(RADIO_DRIVERS)}; do lsmod | grep -q \"^$m \" && "
                       "sudo modprobe -r $m && sudo modprobe $m; done; true")
 
     installed = ssh(host, "k3s --version 2>/dev/null | head -1 || true")
