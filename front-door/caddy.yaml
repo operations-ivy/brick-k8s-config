@@ -90,16 +90,20 @@ data:
     		file_server
     	}
     	# lidlesseye, the Pi Zero camera (brick-cicd-config lidlesseye/), outside
-    	# the cluster: MediaMTX's HLS player, by address (pods can't resolve the
-    	# router's bare host names). / opens the stream's page.
-    	@lidlesseye host lidlesseye.brick.nozdormu.cloud
-    	handle @lidlesseye {
-    		redir / /cam/ 302
+    	# the cluster: MediaMTX's HLS player and stream under /cam/, by address
+    	# (pods can't resolve the router's bare host names). Everything else on
+    	# the name is lidlesseye-watch (the watch console, on the cluster), whose
+    	# page shows /cam/ in its LIVE FEED tab.
+    	@lidlesseye_cam {
+    		host lidlesseye.brick.nozdormu.cloud
+    		path /cam /cam/*
+    	}
+    	handle @lidlesseye_cam {
     		reverse_proxy 192.168.1.232:8888 {
     			lb_try_duration 2s
     		}
     	}
-    	@apps host jenkins.brick.nozdormu.cloud argocd.brick.nozdormu.cloud grafana.brick.nozdormu.cloud prometheus.brick.nozdormu.cloud wigle.brick.nozdormu.cloud radar.brick.nozdormu.cloud reader.brick.nozdormu.cloud overwatch.brick.nozdormu.cloud homeassistant.brick.nozdormu.cloud presto.brick.nozdormu.cloud games.brick.nozdormu.cloud
+    	@apps host jenkins.brick.nozdormu.cloud argocd.brick.nozdormu.cloud grafana.brick.nozdormu.cloud prometheus.brick.nozdormu.cloud wigle.brick.nozdormu.cloud radar.brick.nozdormu.cloud reader.brick.nozdormu.cloud overwatch.brick.nozdormu.cloud homeassistant.brick.nozdormu.cloud presto.brick.nozdormu.cloud games.brick.nozdormu.cloud lidlesseye.brick.nozdormu.cloud
     	handle @apps {
     		import traefik
     	}
@@ -112,7 +116,10 @@ data:
     		handle @status_down {
     			redir https://grafana.brick.nozdormu.cloud/d/brick-hosts 302
     		}
-    		@lidlesseye_down host lidlesseye.brick.nozdormu.cloud
+    		@lidlesseye_down {
+    			host lidlesseye.brick.nozdormu.cloud
+    			path /cam /cam/*
+    		}
     		handle @lidlesseye_down {
     			respond "lidlesseye is off or unreachable (it's a Pi Zero on Wi-Fi at 192.168.1.232)." 503
     		}

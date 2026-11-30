@@ -53,6 +53,7 @@ spec:
     - https://github.com/operations-ivy/chucks-wisdom.git
     - https://github.com/operations-ivy/presto.git
     - https://github.com/operations-ivy/brick-games.git
+    - https://github.com/operations-ivy/lidlesseye-watch.git
   destinations:
     - {server: https://kubernetes.default.svc, namespace: overwatch}
     - {server: https://kubernetes.default.svc, namespace: presto}
@@ -60,6 +61,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: wigle}
     - {server: https://kubernetes.default.svc, namespace: home-assistant}
     - {server: https://kubernetes.default.svc, namespace: chuck}
+    - {server: https://kubernetes.default.svc, namespace: lidlesseye-watch}
     - {server: https://kubernetes.default.svc, namespace: monitoring}
   clusterResourceWhitelist:
     - group: ""

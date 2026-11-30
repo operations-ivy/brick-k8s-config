@@ -441,8 +441,8 @@ data:
           "Watches for Wi-Fi attacks and unexpected port forwards"]},
         {id: "lidlesseye", name: "lidlesseye camera", glaze: "#e8322c", on: "#fff", points: [
           "The Pi Zero camera's live picture, about 2 seconds behind",
-          "Plays in any browser (HLS), 1080p at 15 fps",
-          "Says so plainly when the camera is off"]},
+          "Names what's in view on bricktop's GPU when it changes",
+          "Searches 30 days of captures by object: person, bird, cat..."]},
         {id: "presto", name: "Presto photos", glaze: "#05d9e8", on: "#022a2e", points: [
           "Sends photos from a phone to the Presto's slideshow",
           "Shows exactly how each one will look on its screen",
