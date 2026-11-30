@@ -23,7 +23,9 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
 5. persistent journald, 4 days, size-capped by disk type
 6. monitor-radio rules: a known monitor-mode Wi-Fi dongle, plugged in here
    now or later, is named wlmon0 and left alone by NetworkManager, for
-   overwatch's Wi-Fi capture (Node Feature Discovery labels the node)
+   overwatch's Wi-Fi capture (Node Feature Discovery labels the node);
+   and RADIO_FIRMWARE installed, which the dongles' drivers need (Pi OS
+   ships it, Debian doesn't)
 6b. k3s/registries.yaml as /etc/rancher/k3s/registries.yaml: the nodes share
    images through k3s' embedded registry (Spegel); restarts a running agent
    when it changes
@@ -65,6 +67,12 @@ MONITOR_RADIOS = (
     ("0bda", "b812"),  # Realtek RTL8822BU (rtw88_8822bu), 2x2, the one in brick666
     ("0bda", "c811"),  # Realtek RTL8821CU (rtw88_8821cu)
 )
+# Their drivers, reloaded after the firmware goes in.
+RADIO_DRIVERS = ("rtw88_8822bu", "rtw88_8821cu")
+# The Debian package with the dongles' firmware (rtw88/rtw8821c_fw.bin and
+# rtw8822b_fw.bin). Without it the driver loads but never binds, so there's no
+# wlmon0 (bricktop, 2026-11-29). In Debian's non-free-firmware component.
+RADIO_FIRMWARE = "firmware-realtek"
 UDEV_RULES = "/etc/udev/rules.d/70-wlmon.rules"
 NM_UNMANAGED = "/etc/NetworkManager/conf.d/99-unmanaged-wlmon.conf"
 
@@ -261,6 +269,18 @@ def join(host: str, dry: bool, say) -> None:
             # down, since NetworkManager hasn't been using it).
             ssh(host, "sudo udevadm control --reload && sudo systemctl reload NetworkManager && "
                       "for d in /sys/class/net/wl*; do [ -e \"$d\" ] && sudo udevadm trigger -c add \"$d\"; done; true")
+
+    status = ssh(host, f"dpkg-query -W -f='${{Status}}' {RADIO_FIRMWARE} 2>/dev/null || true").strip()
+    if status == "install ok installed":
+        say(f"radio firmware: {RADIO_FIRMWARE} already installed")
+    else:
+        say(f"radio firmware: install {RADIO_FIRMWARE}")
+        if not dry:
+            ssh(host, f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q {RADIO_FIRMWARE} >/dev/null")
+            # A dongle that's already in probed without firmware: reload its
+            # driver so it binds (and udev names it wlmon0).
+            ssh(host, f"for m in {' '.join(RADIO_DRIVERS)}; do lsmod | grep -q \"^$m \" && "
+                      "sudo modprobe -r $m && sudo modprobe $m; done; true")
 
     installed = ssh(host, "k3s --version 2>/dev/null | head -1 || true")
     active = run(["ssh", "-o", "BatchMode=yes", f"{USER}@{host}", "systemctl is-active -q k3s-agent"]).returncode == 0
