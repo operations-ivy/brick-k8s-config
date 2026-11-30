@@ -145,11 +145,10 @@ def parked_nodes() -> set[str]:
     """The cluster's parked nodes; none when the cluster can't be asked."""
     try:
         out = run(["kubectl", "get", "nodes", "-o", "json"])
-    except FileNotFoundError:
+        items = json.loads(out.stdout)["items"] if out.returncode == 0 else []
+    except (FileNotFoundError, json.JSONDecodeError, KeyError):
         return set()
-    if out.returncode:
-        return set()
-    return {n["metadata"]["name"] for n in json.loads(out.stdout)["items"] if parked(n)}
+    return {n["metadata"]["name"] for n in items if parked(n)}
 
 
 def node_images(node: str) -> dict[str, set[str]]:

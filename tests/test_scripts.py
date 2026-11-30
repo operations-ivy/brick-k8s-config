@@ -143,6 +143,8 @@ class PruneTests(unittest.TestCase):
             self.assertEqual(prune.parked_nodes(), set())
         with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=1, stdout="")):
             self.assertEqual(prune.parked_nodes(), set())
+        with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=0, stdout="not json")):
+            self.assertEqual(prune.parked_nodes(), set())
 
 
 class ValidateTests(unittest.TestCase):
