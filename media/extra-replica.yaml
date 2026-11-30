@@ -1,0 +1,248 @@
+# bricktop's replica of brick2000's /extra drive, on bricktop's /srv/ssd2/extra
+# (the user, 2026-11-30). The first copy was made with the drive plugged into
+# bricktop; this keeps it current every night.
+#
+# extra-rsync on brick2000 serves /extra read only (an rsync daemon, nothing
+# else); extra-replica on bricktop pulls from it at 02:15. Both hosts are on
+# Wi-Fi, so the pull is capped at 2 MB/s: at full speed one transfer pins
+# brick2000's ping at seconds. Most nights only the new files move; a big new
+# batch takes a few nights (--partial-dir keeps what a night got, and the
+# deadline ends a run before the morning).
+#
+# Nothing is deleted from the replica: when the drive is unplugged from
+# brick2000, /extra is an empty folder, and a pull with --delete would empty
+# the replica too. The convert workers (media/convert-workers.yaml) read their
+# originals from it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: extra-rsync
+  namespace: media
+data:
+  rsyncd.conf: |
+    pid file = /tmp/rsyncd.pid
+    lock file = /tmp/rsyncd.lock
+    use chroot = no
+    port = 8730
+    max connections = 2
+    log file = /dev/stdout
+    [extra]
+        path = /extra
+        read only = yes
+        list = yes
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: extra-rsync
+  namespace: media
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: extra-rsync
+  template:
+    metadata:
+      labels:
+        app: extra-rsync
+    spec:
+      priorityClassName: media-batch
+      nodeSelector:
+        kubernetes.io/hostname: brick2000
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rsyncd
+          image: docker.io/instrumentisto/rsync-ssh:alpine3.23-r3@sha256:6cbad37c2fbdca4ac7ad9d1c1bb8990af9efd4dc76321b349935876cbb1e9e4a
+          imagePullPolicy: IfNotPresent
+          command: ["rsync", "--daemon", "--no-detach", "--config=/etc/rsyncd/rsyncd.conf"]
+          ports:
+            - name: rsync
+              containerPort: 8730
+          readinessProbe:
+            tcpSocket: {port: rsync}
+          livenessProbe:
+            tcpSocket: {port: rsync}
+            periodSeconds: 30
+          volumeMounts:
+            - name: extra
+              mountPath: /extra
+              readOnly: true
+            - name: config
+              mountPath: /etc/rsyncd
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi}
+      volumes:
+        - name: extra
+          hostPath:
+            path: /extra
+            type: Directory
+        - name: config
+          configMap:
+            name: extra-rsync
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: extra-rsync
+  namespace: media
+spec:
+  selector:
+    app: extra-rsync
+  ports:
+    - name: rsync
+      port: 8730
+      targetPort: rsync
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: extra-replica
+  namespace: media
+spec:
+  schedule: "15 2 * * *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 18000  # 02:15 to 07:15 at most; the next night carries on
+      template:
+        metadata:
+          labels:
+            app: extra-replica
+        spec:
+          restartPolicy: Never
+          priorityClassName: media-batch
+          nodeSelector:
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - key: chuck.io/amd64
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: rsync
+              image: docker.io/instrumentisto/rsync-ssh:alpine3.23-r3@sha256:6cbad37c2fbdca4ac7ad9d1c1bb8990af9efd4dc76321b349935876cbb1e9e4a
+              imagePullPolicy: IfNotPresent
+              # -rt, not -a: the source is exFAT (no owners or modes to keep),
+              # and its times are 2 s apart at best (--modify-window).
+              # .claims, .part and .redo are the converters' work in progress.
+              # A new pod's first connections are refused until brick2000's
+              # network policy learns its address (seconds, longer over
+              # Wi-Fi): retry on exit 10 (socket I/O), the refused connect.
+              command:
+                - sh
+                - -c
+                - |
+                  for try in 1 2 3 4 5; do
+                    rsync "$@"; rc=$?
+                    [ "$rc" -ne 10 ] && exit "$rc"
+                    echo "extra-rsync not reachable yet (try $try of 5)"; sleep 20
+                  done
+                  exit 10
+                - pull
+              args:
+                - -rt
+                - --modify-window=1
+                - --partial-dir=.rsync-partial
+                - --bwlimit=2000
+                - --timeout=600
+                - --exclude=.claims/
+                - --exclude=*.part
+                - --exclude=*.redo
+                - --exclude=$RECYCLE.BIN/
+                - --exclude=System Volume Information/
+                - --stats
+                - rsync://extra-rsync:8730/extra/
+                - /replica/
+              volumeMounts:
+                - name: replica
+                  mountPath: /replica
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: "1", memory: 512Mi}
+          volumes:
+            - name: replica
+              hostPath:
+                path: /srv/ssd2/extra
+                type: Directory
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: extra-rsync
+  namespace: media
+spec:
+  podSelector:
+    matchLabels:
+      app: extra-rsync
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: extra-replica
+      ports:
+        - port: 8730
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: extra-replica
+  namespace: media
+spec:
+  podSelector:
+    matchLabels:
+      app: extra-replica
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: extra-rsync
+      ports:
+        - port: 8730
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}

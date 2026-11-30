@@ -2,8 +2,12 @@
 # workers run on bricktop (the user: heavy compute runs some pods there; an
 # i9 with 16 threads, against a Pi's 2x real time).
 # convert-server.py on brick2000 hands out videos from the end of the backlog;
-# convert-worker.sh on bricktop fetches each one, converts it with
-# convert-480p.sh's own encode and sends the copy back. The CronJob skips
+# convert-worker.sh on bricktop reads each one from bricktop's own replica of
+# /extra (media/extra-replica.yaml; fetched from the server only when the
+# replica doesn't have it yet), converts it with convert-480p.sh's own encode
+# and sends the copy back. Both transfers are capped (RATE): brick2000 is on
+# Wi-Fi, and sending originals at full speed pinned its ping at 3-6 s
+# (2026-11-30). The CronJob skips
 # what a worker has claimed. The same worker runs anywhere that can reach the
 # server: the laptop runs it in Docker over `kubectl port-forward`. Scale the
 # worker to 0 when the backlog is done.
@@ -136,9 +140,16 @@ spec:
               value: /work
             - name: THREADS
               value: "6"
+            - name: REPLICA
+              value: /replica
+            - name: RATE
+              value: 2M
           volumeMounts:
             - name: scripts
               mountPath: /scripts
+              readOnly: true
+            - name: replica
+              mountPath: /replica
               readOnly: true
             - name: work
               mountPath: /work
@@ -156,6 +167,10 @@ spec:
         - name: scripts
           configMap:
             name: movies-script
+        - name: replica
+          hostPath:
+            path: /srv/ssd2/extra/movies/library
+            type: Directory
         - name: work
           emptyDir:
             sizeLimit: 20Gi

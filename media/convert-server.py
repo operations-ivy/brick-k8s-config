@@ -4,6 +4,8 @@
 Runs on brick2000 beside the files. Standard library only.
 
     POST /claim        the next video to convert: 200 with a claim id, or 204 when none
+    GET  /info/<id>    "<bytes> <path under $SRC>" of the claimed original: a worker
+                       with its own replica of the library reads it from there
     GET  /file/<id>    the claimed original
     PUT  /done/<id>    the finished 480p copy: written as a dotted .part, then renamed
     POST /fail/<id>    ffmpeg couldn't convert it: a .failed marker, like convert-480p.sh's
@@ -147,10 +149,13 @@ class Handler(BaseHTTPRequestHandler):
         if what == "health":
             self.reply(200, b"ok")
             return
-        rel = claimed_rel(cid) if what == "file" else None
+        rel = claimed_rel(cid) if what in ("file", "info") else None
         src = SRC / rel if rel else None
         if not src or not src.is_file():  # unknown claim, or the original was removed
             self.reply(404)
+            return
+        if what == "info":
+            self.reply(200, f"{src.stat().st_size} {rel}".encode())
             return
         self.send_response(200)
         self.send_header("Content-Length", str(src.stat().st_size))

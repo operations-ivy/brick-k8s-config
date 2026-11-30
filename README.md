@@ -595,9 +595,17 @@ the same picture there.
   CronJob or a worker encodes it again; the old copy stays until the new
   one replaces it in one rename, then the marker goes.
 - **The workers run on bricktop** (`media/convert-workers.yaml`, since
-  2026-11-30: heavy compute runs some pods there): two, six threads each,
-  fetching originals from `movies-convert-server` on brick2000 and sending
-  the copies back. The CronJob still converts on brick2000 too.
+  2026-11-30: heavy compute runs some pods there): two, six threads each.
+  They read originals from bricktop's replica of `/extra` (below) and fetch
+  from `movies-convert-server` on brick2000 only what the replica lacks;
+  copies go back to the server. Transfers are capped at 2 MB/s (`RATE`):
+  brick2000 is on Wi-Fi, and full-speed transfers pinned its ping at
+  seconds. The CronJob still converts on brick2000 too.
+- **bricktop's replica of `/extra`** (`media/extra-replica.yaml`):
+  `/srv/ssd2/extra`, kept current by the `extra-replica` CronJob on bricktop
+  (02:15, 2 MB/s, from the read-only `extra-rsync` daemon on brick2000).
+  Nothing is deleted from it: with the drive unplugged, `/extra` is an empty
+  folder. A night's run: `kubectl -n media logs job/<latest extra-replica>`.
 - **The script** is `media/convert-480p.sh`; `media/movies-script.yaml` is
   generated from it with `scripts/media-configmap` (`tests/test_media.py`
   checks they match). Logs: `kubectl -n media logs job/<latest>` or Loki,
