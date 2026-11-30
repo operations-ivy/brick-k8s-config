@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -217,6 +218,92 @@ class ConvertServerTest(unittest.TestCase):
         self.assertEqual((self.dst / "show/B - 01.mp4").read_bytes(), b"480p copy")
         self.assertFalse((self.dst / ".claims" / cid).exists())
         self.assertNotIn("show/B - 01.mp4", self.server.pending(time.time()))
+
+    def test_info_names_the_claimed_original_and_its_size(self):
+        base = self.serve()
+        cid = self.server.claim(time.time())
+        with urllib.request.urlopen(f"{base}/info/{cid}") as r:
+            self.assertEqual(r.read().decode(), f"{len(b'video show/B - 01.mp4')} show/B - 01.mp4")
+        with self.assertRaises(urllib.error.HTTPError) as unknown:
+            urllib.request.urlopen(f"{base}/info/{'0' * 40}")
+        self.assertEqual(unknown.exception.code, 404)
+
+    def run_worker(self, replica: Path) -> str:
+        """convert-worker.sh against this server until its first copy is back,
+        with an encode that copies; the path it encoded that first one from
+        (it carries on with the rest of the backlog meanwhile)."""
+        base = self.serve()
+        tmp = self.src.parent
+        seen = tmp / "encoded-from"
+        fake = tmp / "fake-encode.sh"
+        fake.write_text('encode() { echo "$1" >> "$SEEN"; cp "$1" "$2"; }\n')
+        env = dict(os.environ, SERVER=base, WORK=str(tmp / "work"), SCRIPT=str(fake), REPLICA=str(replica),
+                   RATE="10M", IDLE="60", SEEN=str(seen))
+        worker = subprocess.Popen(["bash", str(MEDIA / "convert-worker.sh")], env=env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Cleanups run last first: kill, then wait.
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.kill)
+        copy = self.dst / "show/B - 01.mp4"
+        deadline = time.monotonic() + 20
+        while not copy.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(copy.read_bytes(), b"video show/B - 01.mp4")
+        return seen.read_text().splitlines()[0]
+
+    def test_worker_reads_the_original_from_its_replica(self):
+        replica = self.src.parent / "replica"
+        (replica / "show").mkdir(parents=True)
+        (replica / "show/B - 01.mp4").write_bytes(b"video show/B - 01.mp4")
+        self.assertEqual(self.run_worker(replica), str(replica / "show/B - 01.mp4"))
+
+    def test_worker_fetches_what_its_replica_lacks_or_has_another_size_of(self):
+        replica = self.src.parent / "replica"
+        (replica / "show").mkdir(parents=True)
+        (replica / "show/B - 01.mp4").write_bytes(b"an older, shorter copy")
+        self.assertEqual(self.run_worker(replica), str(self.src.parent / "work/in"))
+
+
+class ReplicaTest(unittest.TestCase):
+    """media/extra-replica.yaml: bricktop's nightly copy of brick2000's /extra."""
+
+    def setUp(self):
+        self.by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-replica.yaml")}
+
+    def test_brick2000_serves_extra_read_only(self):
+        pod = self.by_name[("Deployment", "extra-rsync")]["spec"]["template"]["spec"]
+        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
+        [extra] = [m for m in pod["containers"][0]["volumeMounts"] if m["mountPath"] == "/extra"]
+        self.assertTrue(extra["readOnly"])
+        conf = self.by_name[("ConfigMap", "extra-rsync")]["data"]["rsyncd.conf"]
+        self.assertIn("read only = yes", conf)
+        ingress = self.by_name[("NetworkPolicy", "extra-rsync")]["spec"]["ingress"]
+        self.assertEqual(ingress[0]["from"], [{"podSelector": {"matchLabels": {"app": "extra-replica"}}}])
+
+    def test_bricktop_pulls_nightly_capped_and_never_deletes(self):
+        cron = self.by_name[("CronJob", "extra-replica")]["spec"]
+        pod = cron["jobTemplate"]["spec"]["template"]["spec"]
+        [container] = pod["containers"]
+        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertEqual(cron["concurrencyPolicy"], "Forbid")
+        self.assertIn("--bwlimit=2000", container["args"])
+        # An unplugged drive leaves /extra empty: --delete would empty the replica.
+        self.assertFalse(any(a.startswith("--delete") for a in container["args"]))
+        # Retried while brick2000's policy doesn't know the new pod yet.
+        self.assertIn('rsync "$@"', container["command"][2])
+        [replica] = pod["volumes"]
+        self.assertEqual(replica["hostPath"]["path"], "/srv/ssd2/extra")
+        rsync_pod = self.by_name[("Deployment", "extra-rsync")]["spec"]["template"]["spec"]
+        for image in (container["image"], rsync_pod["containers"][0]["image"]):
+            self.assertIn("@sha256:", image)
+
+    def test_workers_read_the_replicas_library(self):
+        by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "convert-workers.yaml")}
+        pod = by_name[("Deployment", "movies-convert-worker")]["spec"]["template"]["spec"]
+        [replica] = [v for v in pod["volumes"] if v["name"] == "replica"]
+        self.assertEqual(replica["hostPath"]["path"], "/srv/ssd2/extra/movies/library")
+        env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
+        self.assertEqual(env["REPLICA"], "/replica")
 
 
 class SidecarTest(unittest.TestCase):
