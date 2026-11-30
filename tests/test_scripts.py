@@ -68,7 +68,7 @@ class PruneTests(unittest.TestCase):
         with mock.patch.object(prune, "run", return_value=done):
             self.assertEqual(prune.node_images("n"), {"wigle-sync": {"0.1.7"}})
 
-    def _main(self, argv, hub, nodes, token=None, rmi_error=None):
+    def _main(self, argv, hub, nodes, token=None, rmi_error=None, parked=frozenset()):
         tags = {r: hub.get(r, []) for r in prune.REPOS}
         out = io.StringIO()
         with (mock.patch("sys.argv", ["prune_images.py", *argv]),
@@ -78,6 +78,7 @@ class PruneTests(unittest.TestCase):
               mock.patch.object(prune, "node_images", side_effect=nodes),
               mock.patch.object(prune, "node_rmi", return_value=rmi_error) as node_rmi,
               mock.patch.object(prune, "local_images", return_value={}),
+              mock.patch.object(prune, "parked_nodes", return_value=set(parked)),
               redirect_stdout(out)):
             code = prune.main()
         return code, out.getvalue(), hub_request, node_rmi
@@ -110,6 +111,40 @@ class PruneTests(unittest.TestCase):
         code, out, _, _ = self._main([], {}, nodes)
         self.assertEqual(code, 1)
         self.assertIn("unreachable", out)
+
+    def test_a_parked_node_is_skipped_not_a_failure(self):
+        seen = []
+        code, out, _, _ = self._main([], {}, lambda n: seen.append(n) or {}, parked={"brick666"})
+        self.assertEqual(code, 0)
+        self.assertNotIn("brick666", seen)
+        self.assertIn("skipped: cordoned and NotReady", out)
+
+    def test_dev_only_skips_a_parked_node(self):
+        out = io.StringIO()
+        with (mock.patch.object(prune, "old_dev_tags", return_value=set()),
+              mock.patch.object(prune, "node_images", return_value={}) as node_images,
+              mock.patch.object(prune, "parked_nodes", return_value={"brick666"}),
+              redirect_stdout(out)):
+            self.assertEqual(prune.prune_dev(apply=False), 0)
+        self.assertNotIn(mock.call("brick666"), node_images.call_args_list)
+        self.assertIn("brick666 skipped", out.getvalue())
+
+    def test_parked_means_cordoned_and_not_ready(self):
+        def node(unschedulable, ready):
+            return {"spec": {"unschedulable": True} if unschedulable else {},
+                    "status": {"conditions": [{"type": "Ready", "status": ready}]}}
+        self.assertTrue(prune.parked(node(True, "Unknown")))
+        self.assertFalse(prune.parked(node(True, "True")))  # drained for upkeep, still up
+        self.assertFalse(prune.parked(node(False, "Unknown")))  # down by accident: a real failure
+        self.assertFalse(prune.parked({"metadata": {}}))
+
+    def test_parked_nodes_without_the_cluster_is_none(self):
+        with mock.patch.object(prune, "run", side_effect=FileNotFoundError):
+            self.assertEqual(prune.parked_nodes(), set())
+        with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertEqual(prune.parked_nodes(), set())
+        with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=0, stdout="not json")):
+            self.assertEqual(prune.parked_nodes(), set())
 
 
 class ValidateTests(unittest.TestCase):

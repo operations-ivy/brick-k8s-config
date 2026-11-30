@@ -611,7 +611,9 @@ scripts/prune_images.py --apply    # delete
 ```
 
 Versions are ordered by semver and "newest" comes from Docker Hub. An image a
-node is still running can't be removed there and is reported instead. Hub
+node is still running can't be removed there and is reported instead. A node
+that's cordoned and NotReady (parked, like a powered-off Pi awaiting its
+replacement) is skipped; any other node it can't reach fails the job. Hub
 deletes use `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` if set, otherwise the token
 `docker login` stored. Add new app repos to `REPOS` in the script.
 
