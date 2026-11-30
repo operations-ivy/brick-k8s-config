@@ -586,11 +586,11 @@ the same picture there.
 - **Pictures, subtitles and metadata** beside a video (`poster.jpg`,
   `X.jpg`, `X.srt`, `info.json`, `X.nfo`; the laptop's ingest ships them)
   are copied to the same path under `480p`, again when the original changes.
-- **Already small, not encoded again:** a video that is already H.264
-  (8-bit 4:2:0), at most 480 lines and at most `MAX_COPY_KBPS` (3000) overall
-  has its video stream copied as it is: seconds instead of hours on a Pi.
-  Its audio is copied if it's AAC stereo, else made AAC stereo. If the copy
-  fails, the video is encoded as usual. The workers do the same.
+- **Always encoded:** every copy is an x264 encode, even of a video that is
+  already 480p H.264. From 2026-11-23 to 11-30 such a video's stream was
+  copied as it was, which kept rips whose only keyframe is the first frame;
+  RetroArch's player on brick9000 decodes that frame wrong and the whole
+  film smears (Wrath of the Ninja). The workers use the same encode.
 - **The script** is `media/convert-480p.sh`; `media/movies-script.yaml` is
   generated from it with `scripts/media-configmap` (`tests/test_media.py`
   checks they match). Logs: `kubectl -n media logs job/<latest>` or Loki,
