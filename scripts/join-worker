@@ -26,6 +26,11 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
    overwatch's Wi-Fi capture (Node Feature Discovery labels the node);
    and RADIO_FIRMWARE installed, which the dongles' drivers need (Pi OS
    ships it, Debian doesn't)
+6a. the home Wi-Fi connection on 5 GHz only (802-11-wireless.band a), when
+   the radio does 5 GHz: the router's band steering otherwise moves nodes
+   to 2.4 GHz, which dropped scrapes and stalled the movies share (the
+   user, 2026-11-30: nodes never on 2.4). Applies at the next connect; a
+   node on Ethernet only skips it
 6b. k3s/registries.yaml as /etc/rancher/k3s/registries.yaml: the nodes share
    images through k3s' embedded registry (Spegel); restarts a running agent
    when it changes
@@ -41,6 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -100,6 +106,44 @@ CASE_FANS = {
                  "dtparam=fan_temp0_hyst=5000", "dtparam=fan_temp0_speed=100"),
 }
 FIRMWARE_CONFIG = "/boot/firmware/config.txt"
+
+
+def wifi_uplink(active: str) -> tuple[str, str] | None:
+    """The active Wi-Fi connection's (device, name), from
+    `nmcli -t --escape no -f TYPE,DEVICE,NAME connection show --active`
+    (NAME last: it may hold colons). None on Ethernet only."""
+    for line in active.splitlines():
+        match line.split(":", 2):
+            case ["802-11-wireless", device, name] if device and name:
+                return device, name
+    return None
+
+
+def has_5ghz(iw_info: str) -> bool:
+    """Whether `iw phy <phy> info` lists a 5 GHz band: iw numbers the bands,
+    Band 1 is 2.4 GHz and Band 2 is 5 GHz."""
+    return "Band 2:" in iw_info
+
+
+def set_wifi_band(host: str, dry: bool, say) -> None:
+    """Step 6a: the active Wi-Fi connection on 5 GHz only, when the radio does it."""
+    uplink = wifi_uplink(ssh(host, "nmcli -t --escape no -f TYPE,DEVICE,NAME connection show --active "
+                                   "2>/dev/null || true"))
+    if uplink is None:
+        say("Wi-Fi band: no Wi-Fi connection, skipped")
+        return
+    device, connection = uplink
+    quoted = shlex.quote(connection)
+    if ssh(host, f"nmcli -g 802-11-wireless.band connection show {quoted}").strip() == "a":
+        say(f"Wi-Fi band: {connection} already 5 GHz only")
+        return
+    phy = ssh(host, f"cat /sys/class/net/{device}/phy80211/name").strip()
+    if not has_5ghz(ssh(host, f"/usr/sbin/iw phy {phy} info 2>/dev/null || true")):
+        say(f"Wi-Fi band: {device} has no 5 GHz, left as it is")
+        return
+    say(f"Wi-Fi band: {connection} to 5 GHz only (applies at the next connect)")
+    if not dry:
+        ssh(host, f"sudo nmcli connection modify {quoted} 802-11-wireless.band a")
 
 
 def with_case_fan(config: str, params: tuple[str, ...]) -> str:
@@ -269,6 +313,8 @@ def join(host: str, dry: bool, say) -> None:
             # down, since NetworkManager hasn't been using it).
             ssh(host, "sudo udevadm control --reload && sudo systemctl reload NetworkManager && "
                       "for d in /sys/class/net/wl*; do [ -e \"$d\" ] && sudo udevadm trigger -c add \"$d\"; done; true")
+
+    set_wifi_band(host, dry, say)
 
     status = ssh(host, f"dpkg-query -W -f='${{Status}}' {RADIO_FIRMWARE} 2>/dev/null || true").strip()
     if status == "install ok installed":

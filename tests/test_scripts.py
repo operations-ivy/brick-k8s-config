@@ -289,6 +289,22 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(sorted(config["mirrors"]),
                          ["docker.io", "ecr-public.aws.com", "ghcr.io", "quay.io", "registry.k8s.io"])
 
+    def test_wifi_uplink_is_the_active_wireless_connection(self):
+        active = ("802-3-ethernet:eno2:Wired connection 1\n"
+                  "802-11-wireless:wlan0:netplan-wlan0-HomeNet\n"
+                  "loopback:lo:lo\n")
+        self.assertEqual(join_worker.wifi_uplink(active), ("wlan0", "netplan-wlan0-HomeNet"))
+        self.assertEqual(join_worker.wifi_uplink("802-11-wireless:wlan0:Cafe: Upstairs"),
+                         ("wlan0", "Cafe: Upstairs"))  # a colon in the name
+        self.assertIsNone(join_worker.wifi_uplink("802-3-ethernet:eth0:Wired connection 1\n"))
+        self.assertIsNone(join_worker.wifi_uplink(""))
+
+    def test_has_5ghz_reads_iws_band_list(self):
+        both = "Wiphy phy0\n\tBand 1:\n\t\tFrequencies:\n\tBand 2:\n\t\tFrequencies:\n"
+        self.assertTrue(join_worker.has_5ghz(both))
+        self.assertFalse(join_worker.has_5ghz("Wiphy phy0\n\tBand 1:\n"))  # a Pi Zero W
+        self.assertFalse(join_worker.has_5ghz(""))  # iw missing
+
     def test_radio_rules_name_each_known_dongle_and_unmanage_it(self):
         rules = join_worker.radio_rules()
         udev, nm = rules[join_worker.UDEV_RULES], rules[join_worker.NM_UNMANAGED]
