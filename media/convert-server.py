@@ -9,6 +9,10 @@ Runs on brick2000 beside the files. Standard library only.
     POST /fail/<id>    ffmpeg couldn't convert it: a .failed marker, like convert-480p.sh's
     GET  /health
 
+A copy with a <copy>.redo marker beside it (X.mp4.redo) is converted again:
+it stays in place until the new one replaces it, so nothing goes missing in
+between, and the marker goes with the old copy. convert-480p.sh does the same.
+
 A claim is a file in $DST/.claims named by the sha1 of the video's path under
 $SRC; convert-480p.sh skips claimed videos too, so no video is converted twice.
 Workers take the backlog from the end, the CronJob from the start. A claim
@@ -63,21 +67,32 @@ def output(rel: str) -> Path:
     return DST / path.with_name(path.name + ".mp4")
 
 
+def redo(out: Path) -> Path:
+    """The marker asking for out to be converted again."""
+    return out.with_name(out.name + ".redo")
+
+
+def has_copy(out: Path) -> bool:
+    """A 480p copy that stays: it exists and isn't marked .redo."""
+    return out.exists() and not redo(out).exists()
+
+
 def claimed(rel: str, now: float) -> bool:
     claim = DST / ".claims" / claim_id(rel)
     return claim.exists() and now - claim.stat().st_mtime < CLAIM_HOURS * 3600
 
 
 def pending(now: float) -> list[str]:
-    """Videos with no 480p copy, no .failed marker, no claim and not being
-    converted by the CronJob (its dotted .part), newest-name first."""
+    """Videos with no 480p copy (or one marked .redo), no .failed marker, no
+    claim and not being converted by the CronJob (its dotted .part),
+    newest-name first."""
     todo = []
     for path in SRC.rglob("*"):
         if not is_video(path):
             continue
         rel = str(path.relative_to(SRC))
         out = output(rel)
-        if (out.exists() or out.with_name(out.name + ".failed").exists()
+        if (has_copy(out) or out.with_name(out.name + ".failed").exists()
                 or out.with_name(f".{out.name}.part").exists() or claimed(rel, now)
                 or now - path.stat().st_mtime < SETTLE):
             continue
@@ -188,7 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             part.unlink(missing_ok=True)
             self.reply(400)
             return
-        part.rename(out)
+        part.rename(out)  # over an old copy marked .redo, in one step
+        redo(out).unlink(missing_ok=True)
         release(cid)
         print(f"done: {rel} ({length >> 20} MB)", flush=True)
         self.reply(200)

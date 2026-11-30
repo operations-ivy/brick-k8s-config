@@ -52,7 +52,10 @@ class MediaTest(unittest.TestCase):
         server = by_name[("Deployment", "movies-convert-server")]["spec"]["template"]["spec"]
         worker = by_name[("Deployment", "movies-convert-worker")]["spec"]["template"]["spec"]
         self.assertEqual(server["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
-        self.assertEqual(worker["nodeSelector"], {"kubernetes.io/hostname": "brick666"})
+        self.assertEqual(worker["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        # Heavy compute runs on bricktop (the user, 2026-11-30): it tolerates the amd64 taint.
+        self.assertIn({"key": "chuck.io/amd64", "operator": "Equal", "value": "true", "effect": "NoSchedule"},
+                      worker["tolerations"])
         for pod in (server, worker):
             self.assertEqual(pod["priorityClassName"], "media-batch")
             self.assertTrue(pod["securityContext"]["runAsNonRoot"])
@@ -153,12 +156,35 @@ class ConvertServerTest(unittest.TestCase):
             (self.src / rel).write_bytes(b"video " + rel.encode())
         self.server = load_server(self.src, self.dst)
 
+    def serve(self) -> str:
+        """The server on a free local port, for this test; its base URL."""
+        httpd = self.server.ThreadingHTTPServer(("127.0.0.1", 0), self.server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        return f"http://127.0.0.1:{httpd.server_address[1]}"
+
     def test_pending_skips_done_failed_and_in_progress_newest_name_first(self):
         (self.dst / "show").mkdir(parents=True)
         (self.dst / "show/A - 01.mp4").write_bytes(b"done")
         (self.dst / "show/A - 02.mp4.failed").touch()
         (self.dst / "show/.A - 03.mp4.part").touch()  # the CronJob is on it
         self.assertEqual(self.server.pending(time.time()), ["show/B - 01.mp4"])
+
+    def test_a_copy_marked_redo_is_converted_again_and_replaced_in_place(self):
+        (self.dst / "show").mkdir(parents=True)
+        # Every video has a copy; only B's is marked, so only B is to do.
+        for name in ("A - 01", "A - 02", "A - 03", "B - 01"):
+            (self.dst / f"show/{name}.mp4").write_bytes(b"old copy")
+        (self.dst / "show/B - 01.mp4.redo").touch()
+        self.assertEqual(self.server.pending(time.time()), ["show/B - 01.mp4"])
+        cid = self.server.claim(time.time())
+        url = f"{self.serve()}/done/{cid}"
+        with urllib.request.urlopen(urllib.request.Request(url, data=b"new copy", method="PUT")):
+            pass
+        self.assertEqual((self.dst / "show/B - 01.mp4").read_bytes(), b"new copy")
+        self.assertFalse((self.dst / "show/B - 01.mp4.redo").exists())
+        self.assertEqual(self.server.pending(time.time()), [])
 
     def test_mpeg_files_are_converted_too(self):
         (self.src / "show/D - 01.mpg").write_bytes(b"mpeg-2")
@@ -181,11 +207,7 @@ class ConvertServerTest(unittest.TestCase):
         self.assertIn(self.server.claimed_rel(cid), self.server.pending(later))
 
     def test_claim_fetch_and_return_over_http(self):
-        httpd = self.server.ThreadingHTTPServer(("127.0.0.1", 0), self.server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        self.addCleanup(httpd.server_close)
-        self.addCleanup(httpd.shutdown)
-        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        base = self.serve()
         with urllib.request.urlopen(urllib.request.Request(base + "/claim", method="POST")) as r:
             cid = r.read().decode()
         with urllib.request.urlopen(f"{base}/file/{cid}") as r:
@@ -235,6 +257,34 @@ FAKE_FFMPEG = """#!/bin/sh
 echo "$*" >> "$(dirname "$0")/ffmpeg.log"
 exit 0
 """
+
+
+class RedoTest(unittest.TestCase):
+    """The CronJob makes a copy marked .redo again and swaps it in place."""
+
+    def test_a_marked_copy_is_made_again_an_unmarked_one_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dst, tools = root / "library", root / "480p", root / "bin"
+            for d in (src / "movies", dst / "movies", tools):
+                d.mkdir(parents=True)
+            for name in ("Kept", "Redone"):
+                (src / f"movies/{name}.mkv").write_text("original")
+                os.utime(src / f"movies/{name}.mkv", (0, 0))  # long settled
+                (dst / f"movies/{name}.mp4").write_text("old copy")
+            (dst / "movies/Redone.mp4.redo").touch()
+            (tools / "ffprobe").write_text("#!/bin/sh\necho 1,eng\n")
+            # ffmpeg that writes "new copy" to its last argument, the output.
+            (tools / "ffmpeg").write_text('#!/bin/sh\nfor last; do :; done\necho "new copy" > "$last"\n')
+            for tool in ("ffprobe", "ffmpeg"):
+                (tools / tool).chmod(0o755)
+            env = dict(os.environ, SRC=str(src), DST=str(dst), PATH=f"{tools}:{os.environ['PATH']}")
+            out = subprocess.run(["bash", str(MEDIA / "convert-480p.sh")], capture_output=True, text=True,
+                                 env=env, check=True).stdout
+            self.assertIn("converted=1", out)
+            self.assertEqual((dst / "movies/Redone.mp4").read_text(), "new copy\n")
+            self.assertFalse((dst / "movies/Redone.mp4.redo").exists())
+            self.assertEqual((dst / "movies/Kept.mp4").read_text(), "old copy")
 
 
 class EncodeTest(unittest.TestCase):

@@ -591,6 +591,13 @@ the same picture there.
   copied as it was, which kept rips whose only keyframe is the first frame;
   RetroArch's player on brick9000 decodes that frame wrong and the whole
   film smears (Wrath of the Ninja). The workers use the same encode.
+- **Making a copy again:** `touch <copy>.redo` beside it (`X.mp4.redo`). The
+  CronJob or a worker encodes it again; the old copy stays until the new
+  one replaces it in one rename, then the marker goes.
+- **The workers run on bricktop** (`media/convert-workers.yaml`, since
+  2026-11-30: heavy compute runs some pods there): two, six threads each,
+  fetching originals from `movies-convert-server` on brick2000 and sending
+  the copies back. The CronJob still converts on brick2000 too.
 - **The script** is `media/convert-480p.sh`; `media/movies-script.yaml` is
   generated from it with `scripts/media-configmap` (`tests/test_media.py`
   checks they match). Logs: `kubectl -n media logs job/<latest>` or Loki,

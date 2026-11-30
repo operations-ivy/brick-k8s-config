@@ -4,6 +4,8 @@
 # same there at a quarter of the size. Run by media/movies-cronjob.yaml.
 #
 # - Done once: a copy that exists is skipped, so each run only does new files.
+#   A copy with a <copy>.redo marker (X.mp4.redo) is made again: the old one
+#   stays until the new one replaces it, then the marker is removed.
 # - Whole or not at all: ffmpeg writes a dotted .part file, renamed when done.
 # - A file still being copied in (changed in the last $SETTLE seconds) waits
 #   for the next run.
@@ -99,7 +101,7 @@ for rel in "${rels[@]}"; do
     out="$DST/$(output_rel "$rel")"
     owner=${OWNER[$(name_key "$rel")]}
     [[ $owner != "$rel" ]] && echo "same name: $rel -> ${out#"$DST"/} ($owner keeps ${owner%.*}.mp4)"
-    if [ -e "$out" ]; then present=$((present + 1)); continue; fi
+    if [ -e "$out" ] && [ ! -e "$out.redo" ]; then present=$((present + 1)); continue; fi
     [ -e "$out.failed" ] && continue
     # Claimed by a worker on another node (convert-server.py), within 6 hours.
     claim="$DST/.claims/$(printf '%s' "$rel" | sha1sum | cut -c1-40)"
@@ -114,6 +116,7 @@ for rel in "${rels[@]}"; do
     start=$(date +%s)
     if encode "$in" "$part" -map '0:s?' -c:s mov_text || encode "$in" "$part" -sn; then
         mv -f "$part" "$out"
+        rm -f "$out.redo"
         converted=$((converted + 1))
         echo "done: $rel ($(($(date +%s) - start)) s, $(($(stat -c %s "$out") >> 20)) MB)"
     else
