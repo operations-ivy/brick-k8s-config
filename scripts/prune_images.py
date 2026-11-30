@@ -57,7 +57,9 @@ REPOS = [
     "brick-games",
 ]
 # Every k3s node, by name (the router's DNS; validate --cluster checks the list).
-NODES = ["brick420", "brick2000", "brick666", "bricktop"]
+# brick666 left on 2026-11-30, powered off until its Pi 5 replacement joins:
+# add it back then (validate --cluster flags it missing).
+NODES = ["brick420", "brick2000", "bricktop"]
 SSH_USER = "zaphod"
 DOCKER_SSH = os.environ.get("PRUNE_DOCKER_SSH", "")
 HUB = "https://hub.docker.com/v2"
