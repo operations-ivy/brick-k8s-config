@@ -90,9 +90,9 @@ metadata:
   name: lidlesseye-snapshots
   namespace: cameras
 spec:
-  # Off for now (the user, 2026-11-24): the stream runs, no snapshots are
-  # taken. false (or this line gone) starts them.
-  suspend: true
+  # On since 2026-11-29 (the user; off from 2026-11-24). true stops the
+  # snapshots and leaves the stream running.
+  suspend: false
   schedule: "*/5 * * * *"
   timeZone: America/New_York
   concurrencyPolicy: Forbid
