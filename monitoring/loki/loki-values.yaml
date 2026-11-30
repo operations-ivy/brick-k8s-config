@@ -26,7 +26,9 @@ singleBinary:
       cpu: 100m
     limits:
       memory: 512Mi
-      cpu: 300m
+      # It idles near 50m but bursts (queries, compaction): at 300m it was
+      # throttled in a quarter of its periods (CPUThrottlingHigh, 2026-11-29).
+      cpu: "1"
 
 # Everything below is chart-default extra scaffolding not needed for a
 # single-node homelab install: SimpleScalable components, HA cache/gateway
