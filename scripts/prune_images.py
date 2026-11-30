@@ -15,6 +15,11 @@ versions" on its own. This does it explicitly, across:
 Over SSH it runs brick-cicd-config's jenkins-gate (jenkins/gate), the only
 thing Jenkins' key may run on a host, so the nodes need it installed.
 
+A node that's cordoned and NotReady (parked: powered off on purpose, like a
+Pi waiting for its replacement) is skipped, not counted as unreachable. It
+asks the cluster with kubectl; without kubectl or the cluster, every node is
+tried.
+
 Versions are ordered by semver (1.0.10 > 1.0.9); non-version tags (latest,
 native-test...) are ignored. An image a node is still running can't be
 removed there; that's reported, not forced.
@@ -129,6 +134,24 @@ def gate(host: str, *words: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- k3s nodes
+def parked(node: dict) -> bool:
+    """Cordoned and NotReady: taken out of service on purpose, not failing."""
+    ready = any(c["type"] == "Ready" and c["status"] == "True"
+                for c in node.get("status", {}).get("conditions", []))
+    return bool(node.get("spec", {}).get("unschedulable")) and not ready
+
+
+def parked_nodes() -> set[str]:
+    """The cluster's parked nodes; none when the cluster can't be asked."""
+    try:
+        out = run(["kubectl", "get", "nodes", "-o", "json"])
+    except FileNotFoundError:
+        return set()
+    if out.returncode:
+        return set()
+    return {n["metadata"]["name"] for n in json.loads(out.stdout)["items"] if parked(n)}
+
+
 def node_images(node: str) -> dict[str, set[str]]:
     out = run(gate(node, "crictl-images"))
     if out.returncode:
@@ -171,7 +194,11 @@ def prune_dev(apply: bool) -> int:
             if token:
                 hub_request("DELETE", f"{HUB}/repositories/{NAMESPACE}/{repo}/tags/{tag}/", token)
             print(f"  {'deleted' if token else 'would delete'} {repo}:{tag}")
+    skip = parked_nodes()
     for node in NODES:
+        if node in skip:
+            print(f"  {node} skipped: cordoned and NotReady")
+            continue
         try:
             images = node_images(node)
         except RuntimeError as e:
@@ -224,8 +251,12 @@ def main() -> int:
                     continue
             print(f"  {'deleted' if hub_apply else 'would delete'} {repo}:{tag}")
 
+    skip = parked_nodes()
     for node in NODES:
         print(f"\n== node {node}")
+        if node in skip:
+            print("  skipped: cordoned and NotReady")
+            continue
         try:
             images = node_images(node)
         except RuntimeError as e:
