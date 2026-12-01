@@ -54,7 +54,7 @@ from datetime import datetime
 NAMESPACE = "whitepatrick"
 REPOS = [
     "wigle-sync", "wigle-console", "joke-reader", "joke-importer", "overwatch", "presto-photos",
-    "brick-games", "lidlesseye-watch",
+    "brick-games", "lidlesseye-watch", "ha-shopping",
 ]
 # Every k3s node, by name (the router's DNS; validate --cluster checks the list).
 # brick666 left on 2026-11-30, powered off until its Pi 5 replacement joins:

@@ -1,0 +1,25 @@
+# The shopping list page (shopping.brick.nozdormu.cloud), a front end to Home
+# Assistant's list. From operations-ivy/ha-shopping's k8s_config/ on main.
+#
+# Automated (#42): a merge to main is a deploy, a hand-made change is put
+# back, and an object deleted from git is deleted here.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ha-shopping
+  namespace: argocd
+spec:
+  project: apps
+  source:
+    repoURL: https://github.com/operations-ivy/ha-shopping.git
+    targetRevision: main
+    path: k8s_config
+    # Rendered with Kustomize (k8s_config/kustomization.yaml); no `kustomize: {}`
+    # and no directory mode (argocd/apps/overwatch.yaml says why).
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ha-shopping
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
