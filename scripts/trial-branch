@@ -39,6 +39,7 @@ HUB_REPO = "whitepatrick"
 IMAGES = {
     "brick-games": ["brick-games"],  # the page and the scan both run it
     "chucks-wisdom": ["joke-importer", "joke-reader"],
+    "ha-shopping": ["ha-shopping"],
     "lidlesseye-watch": ["lidlesseye-watch"],
     "overwatch": ["overwatch"],
     "presto": ["presto-photos"],  # presto-feed, presto-photos-web and -convert all run it (#98)
