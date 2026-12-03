@@ -7,14 +7,17 @@
 # Three nodes, each both controller and broker, so a topic with replication
 # factor 3 survives one node down. Their volumes are local-path (Kafka
 # replicates itself: local disks are what it wants), so each node stays on
-# the host its volume is on: kafka-0 on brick2000, kafka-1 and kafka-2 on
-# bricktop (2026-12-03; all three were on brick2000 before). Two of three
+# the host its volume is on: kafka-0 and kafka-1 on bricktop, kafka-2 on
+# brick2000 (2026-12-03; all three were on brick2000 before). Two of three
 # controllers and replicas survive brick2000 going down, so the notification
 # bus keeps carrying brick9000's "can't reach Prometheus" while it's off;
 # bricktop going down takes Kafka with it (two storage hosts: one holds two).
 # Moving a node: delete its PVC and pod, one at a time, and wait for no
 # under-replicated partitions before the next (the quorum is static: a
-# controller on an empty disk rejoins as itself and catches up).
+# controller on an empty disk rejoins as itself and catches up). Mind the
+# topology spread: a node whose host would hold all three stays Pending
+# (kafka-0 did, mid-roll, which is why it moved first), and the advertised
+# hosts below must match where each node ends up.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
@@ -113,9 +116,9 @@ spec:
             nodePort: 31090
             alternativeNames: [brick2000.local, bricktop.local]
           brokers:
-            - {broker: 0, nodePort: 31091, advertisedHost: brick2000.local}
+            - {broker: 0, nodePort: 31091, advertisedHost: bricktop.local}
             - {broker: 1, nodePort: 31092, advertisedHost: bricktop.local}
-            - {broker: 2, nodePort: 31093, advertisedHost: bricktop.local}
+            - {broker: 2, nodePort: 31093, advertisedHost: brick2000.local}
     # ACLs for the LAN's users (user-*.yaml). The two in-cluster listeners
     # have no authentication, so their clients are ANONYMOUS, a super user:
     # they keep doing everything they did before ACLs.
