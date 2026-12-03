@@ -1,13 +1,20 @@
 # The brick-kafka Kafka cluster (KRaft, no ZooKeeper), run by the Strimzi
 # operator (strimzi/, apps/strimzi.yaml) and synced by apps/kafka.yaml.
 # Clients connect to kafka-kafka-bootstrap.brick-kafka.svc: 9092 plain,
-# 9093 TLS. Off the cluster (brick9000's board), brick2000.local:31090:
+# 9093 TLS. Off the cluster (brick9000, brick1982), brick2000.local:31090,bricktop.local:31090:
 # TLS, and a KafkaUser's SCRAM password (user-*.yaml).
 #
 # Three nodes, each both controller and broker, so a topic with replication
-# factor 3 survives one node down. Their volumes are local-path, so all three
-# run on brick2000 (docs: placement): that covers a pod restarting or a disk
-# write failing, not brick2000 going down.
+# factor 3 survives one node down. Their volumes are local-path (Kafka
+# replicates itself: local disks are what it wants), so each node stays on
+# the host its volume is on: kafka-0 on brick2000, kafka-1 and kafka-2 on
+# bricktop (2026-12-03; all three were on brick2000 before). Two of three
+# controllers and replicas survive brick2000 going down, so the notification
+# bus keeps carrying brick9000's "can't reach Prometheus" while it's off;
+# bricktop going down takes Kafka with it (two storage hosts: one holds two).
+# Moving a node: delete its PVC and pod, one at a time, and wait for no
+# under-replicated partitions before the next (the quorum is static: a
+# controller on an empty disk rejoins as itself and catches up).
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
@@ -43,14 +50,31 @@ spec:
       memory: 1536Mi
   template:
     pod:
+      # bricktop is tainted (amd64; the Strimzi image is multi-arch).
+      tolerations:
+        - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
             - matchExpressions:
-              - key: chuck.io/storage-node
+              - key: kubernetes.io/hostname
                 operator: In
-                values: ["true"]
+                values: [brick2000, bricktop]
+          # A node on a new volume goes to bricktop first (its NVMe, its UPS).
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: kubernetes.io/hostname, operator: In, values: [bricktop]}
+      # Never all three on one host: 2 and 1.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              strimzi.io/pool-name: kafka
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
@@ -70,12 +94,14 @@ spec:
         port: 9093
         type: internal
         tls: true
-      # The LAN: for hosts outside the cluster (brick9000), TLS signed by the
-      # cluster CA (kafka-cluster-ca-cert's ca.crt) and a KafkaUser's
-      # SCRAM-SHA-512 password. Every broker runs on brick2000 (the
-      # pool's affinity), so each is advertised as brick2000.local, which
-      # also goes in its certificate. Fixed node ports, so clients' settings
-      # don't change.
+      # The LAN: for hosts outside the cluster (brick9000, brick1982), TLS
+      # signed by the cluster CA (kafka-cluster-ca-cert's ca.crt) and a
+      # KafkaUser's SCRAM-SHA-512 password. Clients bootstrap from
+      # brick2000.local:31090,bricktop.local:31090 (either answers while the
+      # other is down); each broker is advertised as the host its volume is
+      # on, which also goes in its certificate. A node port answers on every
+      # node, so a broker is reachable through either name. Fixed node
+      # ports, so clients' settings don't change.
       - name: lan
         port: 9094
         type: nodeport
@@ -85,11 +111,11 @@ spec:
         configuration:
           bootstrap:
             nodePort: 31090
-            alternativeNames: [brick2000.local]
+            alternativeNames: [brick2000.local, bricktop.local]
           brokers:
             - {broker: 0, nodePort: 31091, advertisedHost: brick2000.local}
-            - {broker: 1, nodePort: 31092, advertisedHost: brick2000.local}
-            - {broker: 2, nodePort: 31093, advertisedHost: brick2000.local}
+            - {broker: 1, nodePort: 31092, advertisedHost: bricktop.local}
+            - {broker: 2, nodePort: 31093, advertisedHost: bricktop.local}
     # ACLs for the LAN's users (user-*.yaml). The two in-cluster listeners
     # have no authentication, so their clients are ANONYMOUS, a super user:
     # they keep doing everything they did before ACLs.
