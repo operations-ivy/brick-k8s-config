@@ -1,5 +1,44 @@
 alertmanager:
   enabled: true
+  # Every alert goes to the notification bus (#46) through brick-observe's
+  # bridge (namespace notify), which puts it on Kafka's notifications topic
+  # for any device or service to pick from. Not the phone: that's #19, and
+  # pages are paused. The chart's own config, otherwise: its inhibit rules,
+  # Watchdog to nowhere (the bridge drops it and InfoInhibitor too).
+  # Quick: a new alert is sent after 10 s, a change to a group within 1 min;
+  # the bridge passes on only changes, so the 12 h repeat costs nothing.
+  config:
+    global:
+      resolve_timeout: 5m
+    inhibit_rules:
+      - source_matchers: ['severity = critical']
+        target_matchers: ['severity =~ warning|info']
+        equal: [namespace, alertname]
+      - source_matchers: ['severity = warning']
+        target_matchers: ['severity = info']
+        equal: [namespace, alertname]
+      - source_matchers: ['alertname = InfoInhibitor']
+        target_matchers: ['severity = info']
+        equal: [namespace]
+      - target_matchers: ['alertname = InfoInhibitor']
+    route:
+      group_by: [alertname, namespace]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 12h
+      receiver: notify-bridge
+      routes:
+        - receiver: 'null'
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+    receivers:
+      - name: 'null'
+      - name: notify-bridge
+        webhook_configs:
+          - url: http://notify-bridge.notify.svc:8080/alertmanager
+            send_resolved: true
+            max_alerts: 0
+    templates:
+      - '/etc/alertmanager/config/*.tmpl'
   # The chart reads Alertmanager's resources from alertmanagerSpec — a bare
   # `alertmanager.resources` is silently ignored (it was, until 2026-09-24).
   alertmanagerSpec:
