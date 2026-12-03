@@ -1,5 +1,6 @@
 # brick9000's board (brick-cicd-config: brick_status/cameras.py), over the
-# LAN listener: it reads home-assistant.batteries, and nothing else. It
+# LAN listener: it reads home-assistant.batteries, and writes its problems to
+# the notification bus, notifications (brick_status/bus.py, #46). It
 # assigns the partition itself and never commits, but librdkafka wants a
 # group.id all the same (brick-status), hence Read on that group.
 # Strimzi keeps the password in the Secret brick-status here; brick9000 gets
@@ -21,3 +22,5 @@ spec:
         operations: [Read, Describe]
       - resource: {type: group, name: brick-status, patternType: literal}
         operations: [Read]
+      - resource: {type: topic, name: notifications, patternType: literal}
+        operations: [Write, Describe]
