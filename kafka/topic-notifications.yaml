@@ -1,0 +1,23 @@
+# The notification bus (#46): every alert and notification in the homelab,
+# one small JSON event per message (the schema: brick-observe's
+# brick_observe.notify). Producers write; any device, service or app reads
+# with its own consumer group and picks the events it cares about by kind
+# and severity. Keyed by the event's de-duplication key, so one subject's
+# events stay in order.
+#
+# Kept 7 days: enough to replay a week, and a consumer that was off for a
+# night catches up. One partition: a handful of events an hour.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: notifications
+  namespace: brick-kafka
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    segment.bytes: 16777216
