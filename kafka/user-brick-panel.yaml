@@ -1,0 +1,24 @@
+# brick1982's wall panel (brick-panel: brick_panel/bus.py, #46 step 5), over
+# the LAN listener: it reads the notification bus, notifications, to sound
+# the events its subscriptions pick. It assigns the partitions itself at the
+# newest event and never commits (no replay of what it missed), but
+# librdkafka wants a group.id all the same (brick-panel), hence Read on that
+# group. Strimzi keeps the password in the Secret brick-panel here; brick1982
+# gets it, with the cluster CA, from brick-panel's deploy/kafka-credentials.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: brick-panel
+  namespace: brick-kafka
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: notifications, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: group, name: brick-panel, patternType: literal}
+        operations: [Read]
