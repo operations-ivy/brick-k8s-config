@@ -1,7 +1,8 @@
 # The brick-kafka Kafka cluster (KRaft, no ZooKeeper), run by the Strimzi
 # operator (strimzi/, apps/strimzi.yaml) and synced by apps/kafka.yaml.
 # Clients connect to kafka-kafka-bootstrap.brick-kafka.svc: 9092 plain,
-# 9093 TLS.
+# 9093 TLS. Off the cluster (brick9000's board), brick2000.local:31090:
+# TLS, and a KafkaUser's SCRAM password (user-*.yaml).
 #
 # Three nodes, each both controller and broker, so a topic with replication
 # factor 3 survives one node down. Their volumes are local-path, so all three
@@ -69,6 +70,33 @@ spec:
         port: 9093
         type: internal
         tls: true
+      # The LAN: for hosts outside the cluster (brick9000), TLS signed by the
+      # cluster CA (kafka-cluster-ca-cert's ca.crt) and a KafkaUser's
+      # SCRAM-SHA-512 password. Every broker runs on brick2000 (the
+      # pool's affinity), so each is advertised as brick2000.local, which
+      # also goes in its certificate. Fixed node ports, so clients' settings
+      # don't change.
+      - name: lan
+        port: 9094
+        type: nodeport
+        tls: true
+        authentication:
+          type: scram-sha-512
+        configuration:
+          bootstrap:
+            nodePort: 31090
+            alternativeNames: [brick2000.local]
+          brokers:
+            - {broker: 0, nodePort: 31091, advertisedHost: brick2000.local}
+            - {broker: 1, nodePort: 31092, advertisedHost: brick2000.local}
+            - {broker: 2, nodePort: 31093, advertisedHost: brick2000.local}
+    # ACLs for the LAN's users (user-*.yaml). The two in-cluster listeners
+    # have no authentication, so their clients are ANONYMOUS, a super user:
+    # they keep doing everything they did before ACLs.
+    authorization:
+      type: simple
+      superUsers:
+        - ANONYMOUS
     config:
       offsets.topic.replication.factor: 3
       transaction.state.log.replication.factor: 3

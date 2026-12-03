@@ -401,14 +401,21 @@ retired.)
   `wigle-sync.files` (`kafka/topic-wigle-sync-files.yaml`), wigle-sync's
   compacted ledger of uploads (wigle-sync#21), and its follows-me topics
   (wigle-sync#83): `wigle-sync.sightings`, each drive's Bluetooth devices,
-  kept a year, and `wigle-sync.follows`, the newest candidate list. Without
-  Argo:
+  kept a year, and `wigle-sync.follows`, the newest candidate list; and
+  `home-assistant.batteries`, Home Assistant's battery sensors (the Ring
+  cameras), compacted, for brick9000's board. Off the cluster: the `lan`
+  listener, `brick2000.local:31090` (brokers 31091-31093), TLS from the
+  cluster CA and a `KafkaUser`'s SCRAM-SHA-512 password (`user-*.yaml`; so
+  far `brick-status`, read-only on that topic). ACLs are on (`simple`); the
+  in-cluster listeners have no authentication, so their clients are
+  `ANONYMOUS`, a super user, as before. The cluster CA renews in October 2027:
+  hosts off the cluster then need its new `ca.crt`. Without Argo:
 
   ```bash
   kubectl apply -f strimzi/strimzi-namespace.yaml -f kafka/kafka-namespace.yaml
   helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator --version 1.3.0 \
     --namespace strimzi -f strimzi/strimzi-values.yaml
-  kubectl apply -f kafka/kafka.yaml
+  kubectl apply -f kafka/kafka.yaml -f kafka/topic-*.yaml -f kafka/user-*.yaml
   ```
 
 - `traefik/` — overrides for the Traefik k3s installs itself, as a

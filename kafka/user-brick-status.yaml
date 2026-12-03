@@ -1,0 +1,20 @@
+# brick9000's board (brick-cicd-config: brick_status/cameras.py), over the
+# LAN listener: it reads home-assistant.batteries, and nothing else. It
+# assigns the partition itself (no consumer group), so it needs no group ACL.
+# Strimzi keeps the password in the Secret brick-status here; brick9000 gets
+# it, with the cluster CA, from brick-cicd-config's brick9000/kafka-credentials.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: brick-status
+  namespace: brick-kafka
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: home-assistant.batteries, patternType: literal}
+        operations: [Read, Describe]
