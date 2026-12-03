@@ -1,6 +1,6 @@
-# The Kafka cluster in brick-kafka (kafka/kafka.yaml) and its topics
-# (kafka/topic-*.yaml), run by the Strimzi operator (apps/strimzi.yaml). Its
-# namespace comes from cluster-manifests.
+# The Kafka cluster in brick-kafka (kafka/kafka.yaml), its topics
+# (kafka/topic-*.yaml) and users (kafka/user-*.yaml), run by the Strimzi
+# operator (apps/strimzi.yaml). Its namespace comes from cluster-manifests.
 #
 # Automated (#42): a merge to main is a deploy, a hand-made change is put
 # back, and an object deleted from git is deleted here. The brokers' volumes
@@ -17,8 +17,9 @@ spec:
     targetRevision: main
     path: kafka
     directory:
-      # The cluster and its topics; the namespace is cluster-manifests'.
-      include: "{kafka.yaml,topic-*.yaml}"
+      # The cluster, its topics and its users; the namespace is
+      # cluster-manifests'.
+      include: "{kafka.yaml,topic-*.yaml,user-*.yaml}"
   destination:
     server: https://kubernetes.default.svc
     namespace: brick-kafka

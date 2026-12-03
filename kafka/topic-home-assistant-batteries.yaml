@@ -1,0 +1,22 @@
+# Home Assistant's battery sensors (sensor.*_battery: the Ring cameras), one
+# record per change, keyed by entity_id; the value is the state as JSON
+# (state, attributes, last_changed...). Home Assistant's Apache Kafka
+# integration writes it (home-assistant: ha/kafka.yaml); brick9000's board
+# reads it (brick-cicd-config: brick_status/cameras.py). Only the newest
+# reading per sensor matters: compacted, kept forever. One partition: a few
+# records a day.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: home-assistant.batteries
+  namespace: brick-kafka
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    retention.ms: -1
+    min.compaction.lag.ms: 3600000
+    segment.bytes: 1048576
