@@ -1,0 +1,148 @@
+# CoreDNS, the cluster's DNS: two replicas on different workers, so losing or
+# draining one node never takes name resolution with it.
+#
+# Why: k3s ships CoreDNS as one pod and rewrites its manifest whenever brick420
+# restarts, so a second replica never stuck. Draining the node it ran on cost
+# the cluster its DNS for a few seconds (2026-11-08, homelab-context
+# docs/gotchas.md: a build failed resolving get.helm.sh), and an unplanned node
+# loss would cost it until the pod was rescheduled.
+#
+# How: brick420 has /var/lib/rancher/k3s/server/manifests/coredns.yaml.skip, so
+# k3s no longer re-applies its coredns.yaml. This Deployment is k3s' own
+# (rancher/mirrored-coredns-coredns, k3s v1.36.4's 1.14.6) with these changes:
+# two replicas, on workers only (not the control plane: validate --cluster
+# flags pods there), bricktop allowed, and a PodDisruptionBudget. Everything
+# else stays with k3s and isn't here: the coredns ConfigMap (k3s keeps writing
+# every node's name into its NodeHosts), the kube-dns Service (10.43.0.10), the
+# ServiceAccount and RBAC.
+#
+# The cost of the .skip: a k3s upgrade no longer upgrades CoreDNS. Bump the
+# image here when upgrading k3s (its coredns.yaml names the version).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coredns
+  namespace: kube-system
+  labels:
+    k8s-app: kube-dns
+    kubernetes.io/name: "CoreDNS"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 0
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+  template:
+    metadata:
+      labels:
+        k8s-app: kube-dns
+    spec:
+      priorityClassName: "system-cluster-critical"
+      serviceAccountName: coredns
+      tolerations:
+        - key: "CriticalAddonsOnly"
+          operator: "Exists"
+        # bricktop (amd64) is tainted; the image is multi-arch.
+        - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+      nodeSelector:
+        kubernetes.io/os: linux
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+      # One per node: with three workers, a drain always has somewhere to go.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      containers:
+      - name: coredns
+        image: "rancher/mirrored-coredns-coredns:1.14.6"
+        imagePullPolicy: IfNotPresent
+        resources:
+          limits:
+            memory: 170Mi
+          requests:
+            cpu: 100m
+            memory: 70Mi
+        args: [ "-conf", "/etc/coredns/Corefile" ]
+        volumeMounts:
+        - name: config-volume
+          mountPath: /etc/coredns
+          readOnly: true
+        - name: custom-config-volume
+          mountPath: /etc/coredns/custom
+          readOnly: true
+        ports:
+        - containerPort: 53
+          name: dns
+          protocol: UDP
+        - containerPort: 53
+          name: dns-tcp
+          protocol: TCP
+        - containerPort: 9153
+          name: metrics
+          protocol: TCP
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            add:
+            - NET_BIND_SERVICE
+            drop:
+            - all
+          readOnlyRootFilesystem: true
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 1
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8181
+            scheme: HTTP
+          initialDelaySeconds: 0
+          periodSeconds: 2
+          timeoutSeconds: 1
+          successThreshold: 1
+          failureThreshold: 3
+      dnsPolicy: Default
+      volumes:
+        - name: config-volume
+          configMap:
+            name: coredns
+            items:
+            - key: Corefile
+              path: Corefile
+            - key: NodeHosts
+              path: NodeHosts
+        - name: custom-config-volume
+          configMap:
+            name: coredns-custom
+            optional: true
+---
+# A drain or a rollout never takes both.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
