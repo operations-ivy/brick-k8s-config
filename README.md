@@ -27,6 +27,12 @@ k3s ships Traefik and ServiceLB by default. Keep Traefik; turn ServiceLB off
 `k3s/registries.yaml` as `/etc/rancher/k3s/registries.yaml` ("Images between
 nodes (Spegel)").
 
+The hosts also share a wired segment, a GS308 switch on 10.77.0.0/24 with
+static addresses and no gateway (the internet stays on Wi-Fi), and k3s runs
+over it ("Host-to-host traffic on the cable"). The server's config.yaml has
+`node-ip: 10.77.0.20`, `flannel-iface: eth0` and
+`tls-san: [<main-node-ip>, 10.77.0.20]`; agents dial `https://10.77.0.20:6443`.
+
 ```bash
 sudo cat /var/lib/rancher/k3s/server/node-token   # needed by the worker
 sudo k3s kubectl get nodes
@@ -35,12 +41,12 @@ sudo k3s kubectl get nodes
 ## AGENT NODE (worker)
 
 On a fresh Raspberry Pi OS (64-bit) install, or Debian on an amd64 box, with
-SSH key login and passwordless sudo, and a DHCP reservation for its address,
-one command does the steps below, skipping any already done (safe to re-run):
+SSH key login and passwordless sudo, a DHCP reservation for its Wi-Fi
+address, and a cable to the switch with a free 10.77.0.N for it, one command does the steps below, skipping any already done (safe to re-run):
 
 ```bash
-scripts/join-worker <host> --dry-run   # what it would do
-scripts/join-worker <host>
+scripts/join-worker <host> --wired-ip 10.77.0.N --dry-run   # what it would do
+scripts/join-worker <host> --wired-ip 10.77.0.N
 scripts/rebalance --dry-run            # then, optionally, spread pods onto it
 scripts/rebalance
 ```
@@ -122,10 +128,15 @@ The manual steps, for when the scripts can't be used:
    sudo reboot
    ```
 
-2. Pin the node to its IPv4 address before installing (see below for why):
+2. Give it its static address on the switch, then pin k3s to it before
+   installing (see "Host-to-host traffic on the cable"):
 
    ```bash
-   echo 'node-ip: <this-node-ip>' | sudo install -D -m 644 /dev/stdin /etc/rancher/k3s/config.yaml
+   sudo nmcli connection add type ethernet ifname eth0 con-name brick-wired \
+     ipv4.method manual ipv4.addresses 10.77.0.N/24 ipv4.never-default yes \
+     ipv6.method disabled connection.autoconnect yes
+   sudo nmcli connection up brick-wired
+   printf 'node-ip: 10.77.0.N\nflannel-iface: eth0\n' | sudo install -D -m 644 /dev/stdin /etc/rancher/k3s/config.yaml
    ```
 
 3. Install the agent at the cluster's exact version (`kubectl get nodes`
@@ -135,7 +146,7 @@ The manual steps, for when the scripts can't be used:
    ```bash
    ssh <main-node> 'sudo cat /var/lib/rancher/k3s/server/node-token' \
      | ssh <worker-node> 'read -r T; curl -sfL https://get.k3s.io \
-         | sudo INSTALL_K3S_VERSION=<version> K3S_URL=https://<main-node-ip>:6443 K3S_TOKEN="$T" sh -s - agent'
+         | sudo INSTALL_K3S_VERSION=<version> K3S_URL=https://10.77.0.20:6443 K3S_TOKEN="$T" sh -s - agent'
    kubectl wait --for=condition=Ready node/<worker-node> --timeout=180s
    ```
 
@@ -218,7 +229,31 @@ sudo systemctl restart k3s         # k3s-agent on the worker
 ```
 
 Pods keep running across the restart; the API is down for under a minute.
-Applied to both nodes on 2026-09-30.
+Applied to both nodes on 2026-09-30. Since 2026-12-06 that address is the
+node's wired one (next section).
+
+## Host-to-host traffic on the cable
+
+Wi-Fi alone made one big transfer between nodes (films to bricktop at
+5 MB/s) queue the sender's ssh, shares and k3s behind it for seconds. So
+every node is also on a GS308 switch: 10.77.0.0/24, a static
+`brick-wired` NetworkManager connection (never-default, IPv6 off), no
+gateway, so the internet and the front door's kube-vip addresses stay on
+Wi-Fi. k3s uses the cable: `node-ip` is the wired address,
+`flannel-iface` its port (`eno2` on bricktop), and agents dial the server
+at `https://10.77.0.20:6443` (`K3S_URL` in
+`/etc/systemd/system/k3s-agent.service.env`; the server's `tls-san` lists
+10.77.0.20). `scripts/join-worker` does all of it, and a re-run moves an
+older node over (it restarts the agent). A node whose cable is out goes
+NotReady: Wi-Fi doesn't carry k3s any more.
+
+| Node | Wired |
+| --- | --- |
+| brick420 (control plane) | 10.77.0.20 |
+| brick2000 | 10.77.0.21 |
+| brick666 | 10.77.0.22 |
+| bricktop | 10.77.0.23 (`eno2`) |
+| brick9000 (not in the cluster) | 10.77.0.30 |
 
 ## Verify
 

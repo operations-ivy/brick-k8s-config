@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Join a Raspberry Pi or an amd64 box to the cluster as a k3s worker, idempotently.
 
-    scripts/join-worker <host>            # do it
-    scripts/join-worker <host> --dry-run  # only show what it would do
+    scripts/join-worker <host> --wired-ip 10.77.0.N   # do it
+    scripts/join-worker <host> --dry-run              # only show what it would do
+
+--wired-ip is the node's static address on the GS308 switch (WIRED_SUBNET);
+it can be left out once the node has its brick-wired connection.
 
 Runs from the workstation (KUBECONFIG pointing at the cluster), over SSH as
 zaphod with key login and passwordless sudo on <host>. It does the README's
@@ -15,11 +18,16 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
    take effect at the next reboot
 3. memory cgroups on the kernel command line (reboots and waits if added);
    on amd64 there's no Pi firmware, so it only checks they're already on
-4. node-ip pinned to the host's IPv4 address in /etc/rancher/k3s/config.yaml
+3a. the wired link: a static, never-default `brick-wired` connection on the
+   node's Ethernet port, on the switch's subnet; the internet stays on
+   Wi-Fi (homelab#28). Any other profile on that port stops autoconnecting
+4. node-ip pinned to the wired address and flannel-iface to its port in
+   /etc/rancher/k3s/config.yaml, so k3s and pod traffic use the cable
    (added to an existing file, never replacing it); an amd64 node also gets
    AMD64_TAINT there, so nothing lands on it unless it tolerates the taint
    (most images here are arm64 only). k3s applies node-taint when the node
-   registers, so it has to be there before step 7
+   registers, so it has to be there before step 7. A running agent whose
+   config or server URL changed is restarted
 5. persistent journald, 4 days, size-capped by disk type
 6. monitor-radio rules: a known monitor-mode Wi-Fi dongle, plugged in here
    now or later, is named wlmon0 and left alone by NetworkManager, for
@@ -44,6 +52,7 @@ Exits 1 if any step or check fails.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import re
 import shlex
@@ -55,8 +64,14 @@ from pathlib import Path
 ARCHES = {"aarch64": "arm64", "x86_64": "amd64"}  # uname -m: Kubernetes' name
 AMD64_TAINT = "chuck.io/amd64=true:NoSchedule"
 USER = "zaphod"
-SERVER = "brick420"  # the control plane, which holds the join token
-SERVER_URL = f"https://{SERVER}:6443"  # the API certificate covers the name
+SERVER = "brick420"  # the control plane, which holds the join token (SSH over Wi-Fi)
+# Agents reach the API over the cable: brick420's wired address, in the
+# server's tls-san.
+SERVER_URL = "https://10.77.0.20:6443"
+AGENT_ENV = "/etc/systemd/system/k3s-agent.service.env"
+# The hosts' own Ethernet segment (the GS308): static addresses, no gateway.
+WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
+WIRED_CONNECTION = "brick-wired"
 REGISTRIES = Path(__file__).resolve().parent.parent / "k3s" / "registries.yaml"
 REGISTRIES_ON_NODE = "/etc/rancher/k3s/registries.yaml"
 DAEMONSETS = ("prometheus-node-exporter", "alloy")
@@ -161,6 +176,64 @@ def with_case_fan(config: str, params: tuple[str, ...]) -> str:
     return "\n".join(kept + ["", "[all]", comment, *params]) + "\n"
 
 
+def ethernet_port(devices: str) -> tuple[str, str] | None:
+    """The first Ethernet port's (device, state), from
+    `nmcli -t -f TYPE,DEVICE,STATE device`. None without one."""
+    for line in devices.splitlines():
+        match line.split(":", 2):
+            case ["ethernet", device, state] if device:
+                return device, state
+    return None
+
+
+def ethernet_profiles(connections: str) -> list[str]:
+    """The Ethernet profiles other than WIRED_CONNECTION, from
+    `nmcli -t --escape no -f TYPE,NAME connection show` (NAME last: it may hold colons)."""
+    return [name for kind, _, name in (line.partition(":") for line in connections.splitlines())
+            if kind == "802-3-ethernet" and name != WIRED_CONNECTION]
+
+
+def wired_address(addresses: str) -> str | None:
+    """The port's address on WIRED_SUBNET, from `ip -4 -o addr show dev <port>`."""
+    for field in addresses.split():
+        if "/" in field:
+            try:
+                ip = ipaddress.ip_interface(field).ip
+            except ValueError:
+                continue
+            if ip in WIRED_SUBNET:
+                return str(ip)
+    return None
+
+
+def set_wired(host: str, want: str | None, dry: bool, say) -> tuple[str, str]:
+    """Step 3a: the node's static address on the switch; returns (address, port)."""
+    port = ethernet_port(ssh(host, "nmcli -t -f TYPE,DEVICE,STATE device"))
+    if port is None:
+        raise Step(f"{host} has no Ethernet port; every node is wired to the switch")
+    device, state = port
+    if state == "unavailable":
+        raise Step(f"{device} has no link: plug {host} into the switch")
+    have = wired_address(ssh(host, f"ip -4 -o addr show dev {device}"))
+    if have and want in (None, have):
+        say(f"wired link: already {have} on {device}")
+        return have, device
+    if want is None:
+        raise Step(f"{device} has no address on {WIRED_SUBNET}: give --wired-ip (a free one there)")
+    if ipaddress.ip_address(want) not in WIRED_SUBNET:
+        raise Step(f"--wired-ip {want} isn't on {WIRED_SUBNET}")
+    say(f"wired link: {WIRED_CONNECTION} {want}/{WIRED_SUBNET.prefixlen} on {device}, no gateway")
+    if not dry:
+        for name in ethernet_profiles(ssh(host, "nmcli -t --escape no -f TYPE,NAME connection show")):
+            ssh(host, f"sudo nmcli connection modify {shlex.quote(name)} connection.autoconnect no")
+        ssh(host, f"sudo nmcli connection delete {WIRED_CONNECTION} >/dev/null 2>&1; "
+                  f"sudo nmcli connection add type ethernet ifname {device} con-name {WIRED_CONNECTION} "
+                  f"ipv4.method manual ipv4.addresses {want}/{WIRED_SUBNET.prefixlen} ipv4.never-default yes "
+                  f"ipv6.method disabled connection.autoconnect yes >/dev/null && "
+                  f"sudo nmcli connection up {WIRED_CONNECTION} >/dev/null")
+    return want, device
+
+
 class Step(Exception):
     """A step that failed; the message says why."""
 
@@ -211,17 +284,17 @@ def with_node_taint(config: str, taint: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def with_node_ip(config: str, ip: str) -> str:
-    """config.yaml with node-ip set to `ip`, keeping every other line."""
-    lines = [l for l in config.splitlines() if not l.startswith("node-ip:")]
-    comment = "# IPv4 only: the IPv6 address comes from the ISP prefix, which changes after an outage."
-    if comment not in lines:
-        lines.insert(0, comment)
-    lines.insert(lines.index(comment) + 1, f"node-ip: {ip}")
-    return "\n".join(lines) + "\n"
+def with_node_net(config: str, ip: str, iface: str) -> str:
+    """config.yaml with node-ip set to `ip` and flannel-iface to `iface`,
+    keeping every other line."""
+    comments = ("# IPv4 only: the IPv6 address comes from the ISP prefix, which changes after an outage.",
+                "# Host-to-host traffic on the GS308 cable (homelab#28); the internet stays on Wi-Fi.")
+    lines = [l for l in config.splitlines()
+             if not l.startswith(("node-ip:", "flannel-iface:")) and l not in comments]
+    return "\n".join([comments[0], f"node-ip: {ip}", comments[1], f"flannel-iface: {iface}", *lines]) + "\n"
 
 
-def join(host: str, dry: bool, say) -> None:
+def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
     say(f"preflight on {host}")
     machine = ssh(host, "uname -m").strip()
     arch = ARCHES.get(machine)
@@ -269,23 +342,26 @@ def join(host: str, dry: bool, say) -> None:
         if fan and with_case_fan(config, fan) != config:
             say("case fan: takes effect at the next reboot")
 
-    ip = ssh(host, "ip -4 -o route get 1.1.1.1").split(" src ")[1].split()[0]
+    ip, iface = set_wired(host, wired_ip, dry, say)
     config = ssh(host, "sudo cat /etc/rancher/k3s/config.yaml 2>/dev/null || true")
     new_config = config
-    if f"node-ip: {ip}" in config.splitlines():
-        say(f"node-ip: already {ip}")
+    lines = config.splitlines()
+    if f"node-ip: {ip}" in lines and f"flannel-iface: {iface}" in lines:
+        say(f"node-ip: already {ip}, flannel on {iface}")
     else:
-        say(f"pin node-ip to {ip}")
-        new_config = with_node_ip(new_config, ip)
+        say(f"pin node-ip to {ip}, flannel to {iface}")
+        new_config = with_node_net(new_config, ip, iface)
     if arch == "amd64":
         if with_node_taint(new_config, AMD64_TAINT) == new_config:
             say(f"node-taint: already {AMD64_TAINT}")
         else:
             say(f"taint the node {AMD64_TAINT}")
             new_config = with_node_taint(new_config, AMD64_TAINT)
+    restart = False
     if new_config != config and not dry:
         ssh(host, "sudo install -d /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null",
             input=new_config)
+        restart = True
 
     root = ssh(host, "findmnt -n -o SOURCE /").strip()
     want = JOURNALD.format(cap=journald_cap(root))
@@ -338,8 +414,19 @@ def join(host: str, dry: bool, say) -> None:
         say("registry mirrors (Spegel): " + ("update, restart the agent" if active else "write"))
         if not dry:
             ssh(host, f"sudo install -d /etc/rancher/k3s && sudo tee {REGISTRIES_ON_NODE} >/dev/null", input=mirrors)
-            if active:
-                ssh(host, "sudo systemctl restart k3s-agent")
+            restart = True
+    if active:
+        env = ssh(host, f"sudo cat {AGENT_ENV} 2>/dev/null || true")
+        if f"K3S_URL='{SERVER_URL}'" in env.splitlines():
+            say(f"server URL: already {SERVER_URL}")
+        else:
+            say(f"server URL: {SERVER_URL}, restart the agent")
+            if not dry:
+                ssh(host, f"sudo sed -i \"s|^K3S_URL=.*|K3S_URL='{SERVER_URL}'|\" {AGENT_ENV} && "
+                          "sudo systemctl daemon-reload")
+                restart = True
+        if restart:
+            ssh(host, "sudo systemctl restart k3s-agent")
     if active and version in installed:
         say(f"k3s agent: already {version}")
     else:
@@ -375,11 +462,13 @@ def join(host: str, dry: bool, say) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("host", help="the node's hostname (SSH as zaphod)")
+    parser.add_argument("--wired-ip", help=f"the node's static address on the switch ({WIRED_SUBNET}); "
+                                           "not needed once it has one")
     parser.add_argument("--dry-run", action="store_true", help="only show what would be done")
     args = parser.parse_args()
     prefix = "would: " if args.dry_run else ""
     try:
-        join(args.host, args.dry_run, lambda msg: print(f"{prefix}{msg}", flush=True))
+        join(args.host, args.wired_ip, args.dry_run, lambda msg: print(f"{prefix}{msg}", flush=True))
     except Step as e:
         print(f"FAILED: {e}", file=sys.stderr)
         return 1

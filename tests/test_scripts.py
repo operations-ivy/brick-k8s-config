@@ -229,14 +229,47 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(join_worker.journald_cap("/dev/mmcblk0p2"), "1G")
         self.assertEqual(join_worker.journald_cap("/dev/nvme0n1p2"), "2G")
 
-    def test_node_ip_keeps_the_rest_of_the_config(self):
+    def test_node_net_keeps_the_rest_of_the_config(self):
         existing = 'node-ip: 10.0.0.9\nkubelet-arg:\n  - "system-reserved=cpu=500m,memory=1Gi"\n'
-        out = join_worker.with_node_ip(existing, "192.0.2.5")
-        self.assertIn("node-ip: 192.0.2.5", out)
-        self.assertNotIn("10.0.0.9", out)
-        self.assertIn('  - "system-reserved=cpu=500m,memory=1Gi"', out)
-        self.assertEqual(out, join_worker.with_node_ip(out, "192.0.2.5"))  # idempotent
-        self.assertTrue(join_worker.with_node_ip("", "192.0.2.5").startswith("# IPv4 only"))
+        out = join_worker.with_node_net(existing, "10.77.0.24", "eth0")
+        self.assertEqual(yaml.safe_load(out), {"node-ip": "10.77.0.24", "flannel-iface": "eth0",
+                                               "kubelet-arg": ["system-reserved=cpu=500m,memory=1Gi"]})
+        self.assertEqual(out, join_worker.with_node_net(out, "10.77.0.24", "eth0"))  # idempotent
+        self.assertTrue(join_worker.with_node_net("", "10.77.0.24", "eth0").startswith("# IPv4 only"))
+        moved = join_worker.with_node_net(out, "10.77.0.25", "eno2")
+        self.assertEqual(moved.count("node-ip:"), 1)
+        self.assertEqual(moved.count("# Host-to-host"), 1)
+        self.assertIn("flannel-iface: eno2", moved)
+
+    def test_node_net_matches_the_live_nodes(self):
+        # As brick666's config.yaml was set by hand on 2026-12-06: a re-run changes nothing.
+        live = ("# IPv4 only: the IPv6 address comes from the ISP prefix, which changes after an outage.\n"
+                "node-ip: 10.77.0.22\n"
+                "# Host-to-host traffic on the GS308 cable (homelab#28); the internet stays on Wi-Fi.\n"
+                "flannel-iface: eth0\n")
+        self.assertEqual(join_worker.with_node_net(live, "10.77.0.22", "eth0"), live)
+
+    def test_ethernet_port_is_the_first_ethernet_device(self):
+        devices = "wifi:wlan0:connected\nethernet:eth0:connected\nloopback:lo:connected (externally)\n"
+        self.assertEqual(join_worker.ethernet_port(devices), ("eth0", "connected"))
+        self.assertEqual(join_worker.ethernet_port("ethernet:eno2:unavailable"), ("eno2", "unavailable"))
+        self.assertIsNone(join_worker.ethernet_port("wifi:wlan0:connected\n"))
+
+    def test_wired_address_only_on_the_switch_subnet(self):
+        line = "2: eth0    inet 10.77.0.22/24 brd 10.77.0.255 scope global noprefixroute eth0"
+        self.assertEqual(join_worker.wired_address(line), "10.77.0.22")
+        self.assertIsNone(join_worker.wired_address("2: eth0    inet 192.168.1.50/24 brd 192.168.1.255 scope global"))
+        self.assertIsNone(join_worker.wired_address(""))
+
+    def test_ethernet_profiles_leave_out_brick_wired(self):
+        listing = ("802-11-wireless:netplan-wlan0-Home: Net\n802-3-ethernet:Wired connection 1\n"
+                   "802-3-ethernet:brick-wired\nloopback:lo\n")
+        self.assertEqual(join_worker.ethernet_profiles(listing), ["Wired connection 1"])
+
+    def test_agents_dial_brick420_on_the_switch(self):
+        from urllib.parse import urlparse
+        host = urlparse(join_worker.SERVER_URL).hostname
+        self.assertIn(join_worker.ipaddress.ip_address(host), join_worker.WIRED_SUBNET)
 
     def test_node_taint_keeps_the_rest_of_the_config(self):
         taint = join_worker.AMD64_TAINT
@@ -249,10 +282,11 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(join_worker.with_node_taint(other, taint))["node-taint"],
                          [taint, "x=y:NoExecute"])
 
-    def test_node_ip_then_taint_is_one_valid_config(self):
-        out = join_worker.with_node_taint(join_worker.with_node_ip("", "192.0.2.5"), join_worker.AMD64_TAINT)
-        self.assertEqual(yaml.safe_load(out),
-                         {"node-ip": "192.0.2.5", "node-taint": ["chuck.io/amd64=true:NoSchedule"]})
+    def test_node_net_then_taint_is_one_valid_config(self):
+        out = join_worker.with_node_taint(join_worker.with_node_net("", "10.77.0.23", "eno2"),
+                                          join_worker.AMD64_TAINT)
+        self.assertEqual(yaml.safe_load(out), {"node-ip": "10.77.0.23", "flannel-iface": "eno2",
+                                               "node-taint": ["chuck.io/amd64=true:NoSchedule"]})
 
     def test_arches_are_kubernetes_names(self):
         self.assertEqual(join_worker.ARCHES, {"aarch64": "arm64", "x86_64": "amd64"})
