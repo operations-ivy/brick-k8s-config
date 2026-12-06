@@ -262,7 +262,7 @@ def load_balancer_problems(services: list[dict], pods: list[dict]) -> list[str]:
               for s in services if s["spec"].get("type") == "LoadBalancer"
               and s["spec"].get("loadBalancerClass") != KUBE_VIP_CLASS]
     if any(p["metadata"]["name"].startswith("svclb-") for p in pods):
-        errors.append("k3s ServiceLB is running (svclb- pods): `disable: [servicelb]` on brick420")
+        errors.append("k3s ServiceLB is running (svclb- pods): `disable: [servicelb]` on the control plane")
     return errors
 
 

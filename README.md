@@ -1,7 +1,8 @@
 # brick-k8s-config
 
-Cluster-level infrastructure for the k3s cluster running on 3 Raspberry Pi
-5s (`brick420` control-plane; `brick2000` and `brick666` workers). Anything specific to the
+Cluster-level infrastructure for the k3s cluster: Raspberry Pi 5s and an
+amd64 desktop (`brickronomicon` the control plane since 2026-12-06, before it
+`brick420`; `brick420`, `brick2000`, `brick666` and `bricktop` workers). Anything specific to the
 `chucks-wisdom` app itself (Postgres, reader, importer) lives in that repo,
 not here — this repo covers the cluster and would stay useful even if a
 different app replaced chuck.
@@ -158,7 +159,7 @@ uncordon. Leave the pods with local-path volumes where they are.
 
 `brick666` (the former wardriving Pi 5, SD card) joined this way on
 2026-10-08. Some of the old k3s add-ons (CoreDNS, local-path-provisioner,
-Traefik) tolerate the control-plane taint, so cordon `brick420` too when
+Traefik) tolerate the control-plane taint, so cordon `brickronomicon` too when
 moving them, or they land there.
 
 ### Removing a node
@@ -184,12 +185,12 @@ brick-cicd-config#31. k3s' embedded registry mirror (Spegel) has each node
 serve the images it already has to the others, so a pull goes to a peer
 first and to the registry only when no node has the image.
 
-- `embedded-registry: true` in brick420's `/etc/rancher/k3s/config.yaml`.
+- `embedded-registry: true` in the server's (brickronomicon's) `/etc/rancher/k3s/config.yaml`.
 - `k3s/registries.yaml` as `/etc/rancher/k3s/registries.yaml` on every node:
   a registry listed there with no endpoints is shared between peers.
   `scripts/join-worker` installs it on workers (and restarts a running agent
-  when it changes); on brick420 copy it by hand. A change to either file needs
-  `sudo systemctl restart k3s` (brick420) or `k3s-agent` (workers), one node at
+  when it changes); on the server copy it by hand. A change to either file needs
+  `sudo systemctl restart k3s` (the server) or `k3s-agent` (workers), one node at
   a time.
 - No extra disk: peers are served from containerd's existing content store
   (measured 2026-11-07: 1.2/5.3/3.3 GB on brick420/brick2000/brick666). It
@@ -200,12 +201,13 @@ first and to the registry only when no node has the image.
 
 ## Keep workloads off the control plane
 
-The single control plane runs on an SD card over Wi-Fi with a SQLite
+The single control plane (brickronomicon) runs on an SD card with a SQLite
 datastore, so a busy pod there can stall the API server for the whole
 cluster. It's tainted so only DaemonSets (which tolerate it) run there:
 
 ```bash
-kubectl taint node brick420 node-role.kubernetes.io/control-plane=:NoSchedule
+kubectl taint node brickronomicon node-role.kubernetes.io/control-plane=:NoSchedule
+# brickronomicon also sets it in its config.yaml (node-taint), so it survives a re-register.
 ```
 
 Applied 2026-10-08, after moving the Pushgateway's volume off it. A pod with a
@@ -249,10 +251,11 @@ NotReady: Wi-Fi doesn't carry k3s any more.
 
 | Node | Wired |
 | --- | --- |
-| brick420 (control plane) | 10.77.0.20 |
+| brickronomicon (control plane; brick420 until 2026-12-06) | 10.77.0.20 |
 | brick2000 | 10.77.0.21 |
 | brick666 | 10.77.0.22 |
 | bricktop | 10.77.0.23 (`eno2`) |
+| brick420 | 10.77.0.24 |
 | brick9000 (not in the cluster) | 10.77.0.30 |
 
 ## Verify
@@ -455,11 +458,11 @@ retired.)
 
 - `traefik/` — overrides for the Traefik k3s installs itself, as a
   `HelmChartConfig` that k3s's Helm controller merges into its chart: two
-  replicas spread across the workers (never brick420), with a `PodDisruptionBudget` (`minAvailable:
+  replicas spread across the workers (never the control plane), with a `PodDisruptionBudget` (`minAvailable:
   1`), so the web UIs keep answering while one Traefik pod moves or restarts.
   Apply with `kubectl apply -f traefik/traefik-helmchartconfig.yaml`. CoreDNS,
   the other add-on in the request path, stays at one replica: k3s rewrites its
-  manifest whenever brick420 restarts, so a scaled-up CoreDNS doesn't stick.
+  manifest whenever the server restarts, so a scaled-up CoreDNS doesn't stick.
 
 - `secrets/` — the [Sealed Secrets](https://github.com/bitnami/sealed-secrets) controller, so real secret values never sit in git as plaintext. Install:
 
@@ -535,7 +538,7 @@ ConfigMap. It forwards each name to Traefik's Service in the cluster;
   record didn't change. It only handles Services of class
   `kube-vip.io/kube-vip-class`.
 - **kube-vip is the only load balancer.** k3s's ServiceLB is disabled on
-  brick420 and Traefik's Service is a ClusterIP (only Caddy reaches it).
+  the server and Traefik's Service is a ClusterIP (only Caddy reaches it).
   ServiceLB blanked the front door's Service status whenever the node list
   changed, despite its loadBalancerClass; kube-proxy then dropped its rules
   for 192.168.1.221 and ServiceLB's own hostPort for Traefik answered

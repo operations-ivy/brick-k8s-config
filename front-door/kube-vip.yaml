@@ -6,7 +6,7 @@
 # front door without touching either (2026-10-17, brick9000's hardware died).
 #
 # Only Services of class kube-vip.io/kube-vip-class (lb_class_only). k3s's
-# ServiceLB is disabled (`disable: [servicelb]` on brick420): it blanked the
+# ServiceLB is disabled (`disable: [servicelb]` on the control plane): it blanked the
 # front door's status and took its address over (front-door/caddy.yaml).
 #
 # 192.168.1.221 is a service address now, never a host's again: brick9000
@@ -72,8 +72,8 @@ spec:
     spec:
       serviceAccountName: kube-vip
       hostNetwork: true
-      # Workers only: the address carries every *.brick request, and brick420's
-      # SD card and Wi-Fi carry the API server (cluster.md, Placement).
+      # Workers only: the address carries every *.brick request, and the control
+      # plane's SD card carries the API server (cluster.md, Placement).
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

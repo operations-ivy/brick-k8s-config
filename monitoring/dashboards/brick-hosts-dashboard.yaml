@@ -502,7 +502,7 @@ data:
         {
           "type": "timeseries",
           "title": "Disk writes",
-          "description": "SD cards wear with writes: brick420, brick666, brick1982, brick9000 and brick69 run on them.",
+          "description": "SD cards wear with writes: brickronomicon, brick1982, brick9000 and brick69 run on them.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

@@ -1,6 +1,6 @@
 # Argo CD (brick-k8s-config#42): deploys the cluster's workloads from git.
 # Non-HA and lean for the Pi 5s; stateless (its state is git and the cluster),
-# so no volumes. brick420's NoSchedule taint keeps it on the workers.
+# so no volumes. The control plane's NoSchedule taint keeps it on the workers.
 #
 # Bootstrap, once (README "Argo CD"): the argocd-secret SealedSecret from
 # brick-k8s-secrets, then `helm upgrade --install` with these values, then

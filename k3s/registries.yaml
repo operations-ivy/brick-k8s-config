@@ -1,5 +1,5 @@
 # /etc/rancher/k3s/registries.yaml on every node (scripts/join-worker on the
-# workers, by hand on brick420; README, "Images between nodes (Spegel)").
+# workers, by hand on the server (brickronomicon); README, "Images between nodes (Spegel)").
 #
 # k3s' embedded registry mirror (Spegel, `embedded-registry: true` on the
 # server) shares images the nodes already have, so a pod rescheduled during an
