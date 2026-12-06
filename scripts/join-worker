@@ -64,8 +64,8 @@ from pathlib import Path
 ARCHES = {"aarch64": "arm64", "x86_64": "amd64"}  # uname -m: Kubernetes' name
 AMD64_TAINT = "chuck.io/amd64=true:NoSchedule"
 USER = "zaphod"
-SERVER = "brick420"  # the control plane, which holds the join token (SSH over Wi-Fi)
-# Agents reach the API over the cable: brick420's wired address, in the
+SERVER = "brickronomicon"  # the control plane, which holds the join token (SSH over Wi-Fi)
+# Agents reach the API over the cable: the control plane's wired address, in the
 # server's tls-san.
 SERVER_URL = "https://10.77.0.20:6443"
 AGENT_ENV = "/etc/systemd/system/k3s-agent.service.env"

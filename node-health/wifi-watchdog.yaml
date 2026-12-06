@@ -23,7 +23,7 @@
 #
 # It runs in the host's namespaces (nsenter into PID 1), with the host's ip,
 # ping and modprobe: privileged, hostPID. It tolerates every taint, so it runs
-# on brick420 too (its Wi-Fi carries the API server) and isn't evicted from a
+# on the control plane too (its Wi-Fi carries the laptop's API access) and isn't evicted from a
 # node that has gone NotReady, which is when it's needed. It runs on arm64
 # nodes only: brcmfmac and wlan0 are the Pis'. An amd64 node (bricktop: Intel
 # Wi-Fi on wlo1) would fail every check and reload a driver it doesn't use. The script is inline

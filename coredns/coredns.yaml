@@ -1,13 +1,13 @@
 # CoreDNS, the cluster's DNS: two replicas on different workers, so losing or
 # draining one node never takes name resolution with it.
 #
-# Why: k3s ships CoreDNS as one pod and rewrites its manifest whenever brick420
+# Why: k3s ships CoreDNS as one pod and rewrites its manifest whenever the server
 # restarts, so a second replica never stuck. Draining the node it ran on cost
 # the cluster its DNS for a few seconds (2026-11-08, homelab-context
 # docs/gotchas.md: a build failed resolving get.helm.sh), and an unplanned node
 # loss would cost it until the pod was rescheduled.
 #
-# How: brick420 has /var/lib/rancher/k3s/server/manifests/coredns.yaml.skip, so
+# How: the server (brickronomicon) has /var/lib/rancher/k3s/server/manifests/coredns.yaml.skip, so
 # k3s no longer re-applies its coredns.yaml. This Deployment is k3s' own
 # (rancher/mirrored-coredns-coredns, k3s v1.36.4's 1.14.6) with these changes:
 # two replicas, on workers only (not the control plane: validate --cluster

@@ -190,7 +190,7 @@ class ValidateTests(unittest.TestCase):
                                                          pods + [{"metadata": {"name": "svclb-traefik-x"}}]),
                          ["service ns/traefik: a LoadBalancer without loadBalancerClass kube-vip.io/kube-vip-class "
                           "(nothing serves it)",
-                          "k3s ServiceLB is running (svclb- pods): `disable: [servicelb]` on brick420"])
+                          "k3s ServiceLB is running (svclb- pods): `disable: [servicelb]` on the control plane"])
 
     def test_unknown_keys_and_freeform_blocks(self):
         chart = {"a": {"b": 1, "c": {}}, "config": {"x": 1}}
@@ -268,7 +268,7 @@ class JoinWorkerTests(unittest.TestCase):
                    "802-3-ethernet:brick-wired\nloopback:lo\n")
         self.assertEqual(join_worker.ethernet_profiles(listing), ["Wired connection 1"])
 
-    def test_agents_dial_brick420_on_the_switch(self):
+    def test_agents_dial_the_control_plane_on_the_switch(self):
         host = urlparse(join_worker.SERVER_URL).hostname
         self.assertIn(ipaddress.ip_address(host), join_worker.WIRED_SUBNET)
 
