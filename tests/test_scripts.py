@@ -4,6 +4,7 @@
 
 import base64
 import importlib.machinery
+import ipaddress
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 from unittest import mock
@@ -267,9 +269,14 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(join_worker.ethernet_profiles(listing), ["Wired connection 1"])
 
     def test_agents_dial_brick420_on_the_switch(self):
-        from urllib.parse import urlparse
         host = urlparse(join_worker.SERVER_URL).hostname
-        self.assertIn(join_worker.ipaddress.ip_address(host), join_worker.WIRED_SUBNET)
+        self.assertIn(ipaddress.ip_address(host), join_worker.WIRED_SUBNET)
+
+    def test_wired_ip_must_be_an_address_on_the_switch(self):
+        self.assertEqual(join_worker.wired_ip("10.77.0.24"), "10.77.0.24")
+        for bad in ("10.77.0", "192.168.1.50"):
+            with self.assertRaises(join_worker.argparse.ArgumentTypeError):
+                join_worker.wired_ip(bad)
 
     def test_node_taint_keeps_the_rest_of_the_config(self):
         taint = join_worker.AMD64_TAINT

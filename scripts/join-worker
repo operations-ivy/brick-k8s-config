@@ -189,8 +189,8 @@ def ethernet_port(devices: str) -> tuple[str, str] | None:
 def ethernet_profiles(connections: str) -> list[str]:
     """The Ethernet profiles other than WIRED_CONNECTION, from
     `nmcli -t --escape no -f TYPE,NAME connection show` (NAME last: it may hold colons)."""
-    return [name for kind, _, name in (line.partition(":") for line in connections.splitlines())
-            if kind == "802-3-ethernet" and name != WIRED_CONNECTION]
+    rows = (line.partition(":") for line in connections.splitlines())
+    return [name for kind, _, name in rows if kind == "802-3-ethernet" and name != WIRED_CONNECTION]
 
 
 def wired_address(addresses: str) -> str | None:
@@ -220,8 +220,6 @@ def set_wired(host: str, want: str | None, dry: bool, say) -> tuple[str, str]:
         return have, device
     if want is None:
         raise Step(f"{device} has no address on {WIRED_SUBNET}: give --wired-ip (a free one there)")
-    if ipaddress.ip_address(want) not in WIRED_SUBNET:
-        raise Step(f"--wired-ip {want} isn't on {WIRED_SUBNET}")
     say(f"wired link: {WIRED_CONNECTION} {want}/{WIRED_SUBNET.prefixlen} on {device}, no gateway")
     if not dry:
         for name in ethernet_profiles(ssh(host, "nmcli -t --escape no -f TYPE,NAME connection show")):
@@ -289,8 +287,8 @@ def with_node_net(config: str, ip: str, iface: str) -> str:
     keeping every other line."""
     comments = ("# IPv4 only: the IPv6 address comes from the ISP prefix, which changes after an outage.",
                 "# Host-to-host traffic on the GS308 cable (homelab#28); the internet stays on Wi-Fi.")
-    lines = [l for l in config.splitlines()
-             if not l.startswith(("node-ip:", "flannel-iface:")) and l not in comments]
+    lines = [line for line in config.splitlines()
+             if not line.startswith(("node-ip:", "flannel-iface:")) and line not in comments]
     return "\n".join([comments[0], f"node-ip: {ip}", comments[1], f"flannel-iface: {iface}", *lines]) + "\n"
 
 
@@ -459,10 +457,21 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
     say(f"{name} is Ready, with {', '.join(DAEMONSETS)} running")
 
 
+def wired_ip(text: str) -> str:
+    """--wired-ip: an address on WIRED_SUBNET."""
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't an IP address") from None
+    if ip not in WIRED_SUBNET:
+        raise argparse.ArgumentTypeError(f"{text} isn't on {WIRED_SUBNET}")
+    return str(ip)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("host", help="the node's hostname (SSH as zaphod)")
-    parser.add_argument("--wired-ip", help=f"the node's static address on the switch ({WIRED_SUBNET}); "
+    parser.add_argument("--wired-ip", type=wired_ip, help=f"the node's static address on the switch ({WIRED_SUBNET}); "
                                            "not needed once it has one")
     parser.add_argument("--dry-run", action="store_true", help="only show what would be done")
     args = parser.parse_args()
