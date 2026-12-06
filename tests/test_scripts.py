@@ -169,7 +169,10 @@ class ValidateTests(unittest.TestCase):
         nodes = [node("cp", "control-plane", "master"), node("w", "worker"), node("bare")]
         self.assertEqual(validate.roleless_nodes(nodes),
                          ["node bare has no role (kubectl label node bare node-role.kubernetes.io/worker=)"])
-        self.assertEqual(validate.roleless_nodes([{"metadata": {"name": "x"}}])[0][:19], "node x has no role ")
+
+    def test_a_node_without_labels_has_no_role(self):
+        (msg,) = validate.roleless_nodes([{"metadata": {"name": "x"}}])
+        self.assertTrue(msg.startswith("node x has no role"), msg)
 
     def test_node_list_drift(self):
         self.assertEqual(validate.node_list_drift(["a", "b"], {"b", "a"}), [])
