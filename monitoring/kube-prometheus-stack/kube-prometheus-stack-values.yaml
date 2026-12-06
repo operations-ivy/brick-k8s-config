@@ -409,6 +409,34 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "{{ $labels.instance }}'s clock is {{ $value | humanizeDuration }} off"
+  # The control plane's nightly config backup (brick-cicd-config#29,
+  # control-plane-backup/): a systemd timer on the control plane writes these
+  # for the textfile collector. 36 hours allows one missed night.
+  brick-backup:
+    groups:
+      - name: brick-backup
+        rules:
+          - alert: BrickControlPlaneBackupStale
+            expr: time() - brick_cp_backup_last_success_timestamp_seconds > 36 * 3600
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "The control plane's last good backup ({{ $labels.instance }}) is {{ $value | humanizeDuration }} old"
+          - alert: BrickControlPlaneBackupOffsiteStale
+            expr: time() - brick_cp_backup_offsite_last_success_timestamp_seconds > 36 * 3600
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "The control-plane backup hasn't reached bricktop for {{ $value | humanizeDuration }}"
+          - alert: BrickControlPlaneBackupMissing
+            expr: absent(brick_cp_backup_last_success_timestamp_seconds)
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "No control-plane backup metrics: the backup isn't installed on the control plane, or its node-exporter is down"
   # Argo CD (#42): every app should be Synced, Healthy, on automated sync and
   # on main. A failing sync, a stuck rollout or a trial left on a branch shows
   # up here instead of being noticed by chance. max by (name): one series per
