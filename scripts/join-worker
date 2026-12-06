@@ -44,7 +44,9 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
    when it changes
 7. the k3s agent at the cluster's exact version, with the join token piped
    from the control plane over SSH, never printed or written here
-8. wait for Ready, then check node-exporter and alloy run on it
+8. wait for Ready, give it the worker role (WORKER_ROLE: a kubelet may not
+   set node-role labels on itself, so it can't go in config.yaml), then check
+   node-exporter and alloy run on it
 
 Exits 1 if any step or check fails.
 """
@@ -75,6 +77,7 @@ WIRED_CONNECTION = "brick-wired"
 REGISTRIES = Path(__file__).resolve().parent.parent / "k3s" / "registries.yaml"
 REGISTRIES_ON_NODE = "/etc/rancher/k3s/registries.yaml"
 DAEMONSETS = ("prometheus-node-exporter", "alloy")
+WORKER_ROLE = "node-role.kubernetes.io/worker"  # kubectl get nodes shows "worker"
 JOURNALD = """[Journal]
 Storage=persistent
 MaxRetentionSec=4day
@@ -444,6 +447,8 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
     say(f"wait for {name} to be Ready")
     if run(["kubectl", "wait", "--for=condition=Ready", f"node/{name}", "--timeout=180s"]).returncode:
         raise Step(f"{name} isn't Ready")
+    say(f"give {name} the worker role")
+    kubectl("label", "node", name, f"{WORKER_ROLE}=", "--overwrite")
     missing = []
     for _ in range(36):
         pods = json.loads(kubectl("get", "pods", "-A", "-o", "json", f"--field-selector=spec.nodeName={name}"))["items"]

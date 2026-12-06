@@ -283,6 +283,15 @@ def prune_nodes() -> list[str]:
     return module.NODES
 
 
+def roleless_nodes(nodes: list[dict]) -> list[str]:
+    """Nodes that are neither the control plane nor a worker. A kubelet can't
+    set node-role labels on itself: join-worker adds the worker one."""
+    roles = ("node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/worker")
+    return [f"node {n['metadata']['name']} has no role "
+            f"(kubectl label node {n['metadata']['name']} node-role.kubernetes.io/worker=)"
+            for n in nodes if not any(r in n["metadata"].get("labels", {}) for r in roles)]
+
+
 def check_health() -> list[str]:
     errors = []
     def kget(*args):
@@ -299,6 +308,7 @@ def check_health() -> list[str]:
                if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels", {})}
     live = {n["metadata"]["name"] for n in nodes}
     errors += node_list_drift(prune_nodes(), live)
+    errors += roleless_nodes(nodes)
     running = kget("pods", "-A", "--field-selector=status.phase=Running")
     errors += load_balancer_problems(kget("services", "-A"), running)
     for p in running:
