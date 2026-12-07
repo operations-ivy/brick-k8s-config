@@ -163,6 +163,17 @@ class ValidateTests(unittest.TestCase):
             "argocd app x: automated sync is off", "argocd app x: on branch b (scripts/trial-branch x main)",
             "helm release loki: no Argo CD Application of that name"])
 
+    def test_roleless_nodes(self):
+        def node(name, *roles):
+            return {"metadata": {"name": name, "labels": {f"node-role.kubernetes.io/{r}": "" for r in roles}}}
+        nodes = [node("cp", "control-plane", "master"), node("w", "worker"), node("bare")]
+        self.assertEqual(validate.roleless_nodes(nodes),
+                         ["node bare has no role (kubectl label node bare node-role.kubernetes.io/worker=)"])
+
+    def test_a_node_without_labels_has_no_role(self):
+        (msg,) = validate.roleless_nodes([{"metadata": {"name": "x"}}])
+        self.assertTrue(msg.startswith("node x has no role"), msg)
+
     def test_node_list_drift(self):
         self.assertEqual(validate.node_list_drift(["a", "b"], {"b", "a"}), [])
         self.assertEqual(validate.node_list_drift(["a", "z"], {"a", "b"}),

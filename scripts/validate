@@ -47,6 +47,9 @@ ROOT = Path(__file__).resolve().parent.parent
 NOT_MANIFESTS = {"validate.yaml", "timeline-history.yaml", "registries.yaml"}
 
 
+CONTROL_ROLE = "node-role.kubernetes.io/control-plane"
+WORKER_ROLE = "node-role.kubernetes.io/worker"  # join-worker sets it
+
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
@@ -283,6 +286,17 @@ def prune_nodes() -> list[str]:
     return module.NODES
 
 
+def roleless_nodes(nodes: list[dict]) -> list[str]:
+    """Nodes that are neither the control plane nor a worker. A kubelet can't
+    set node-role labels on itself: join-worker adds the worker one."""
+    errors = []
+    for n in nodes:
+        name, labels = n["metadata"]["name"], n["metadata"].get("labels", {})
+        if CONTROL_ROLE not in labels and WORKER_ROLE not in labels:
+            errors.append(f"node {name} has no role (kubectl label node {name} {WORKER_ROLE}=)")
+    return errors
+
+
 def check_health() -> list[str]:
     errors = []
     def kget(*args):
@@ -295,10 +309,10 @@ def check_health() -> list[str]:
         if b["status"].get("disruptionsAllowed", 0) < 1:
             errors.append(f"pdb {b['metadata']['namespace']}/{b['metadata']['name']}: allows no disruption")
     nodes = kget("nodes")
-    control = {n["metadata"]["name"] for n in nodes
-               if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels", {})}
+    control = {n["metadata"]["name"] for n in nodes if CONTROL_ROLE in n["metadata"].get("labels", {})}
     live = {n["metadata"]["name"] for n in nodes}
     errors += node_list_drift(prune_nodes(), live)
+    errors += roleless_nodes(nodes)
     running = kget("pods", "-A", "--field-selector=status.phase=Running")
     errors += load_balancer_problems(kget("services", "-A"), running)
     for p in running:

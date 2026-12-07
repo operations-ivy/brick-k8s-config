@@ -149,7 +149,12 @@ The manual steps, for when the scripts can't be used:
      | ssh <worker-node> 'read -r T; curl -sfL https://get.k3s.io \
          | sudo INSTALL_K3S_VERSION=<version> K3S_URL=https://10.77.0.20:6443 K3S_TOKEN="$T" sh -s - agent'
    kubectl wait --for=condition=Ready node/<worker-node> --timeout=180s
+   kubectl label node <worker-node> node-role.kubernetes.io/worker=
    ```
+
+   The label is the `worker` in `kubectl get nodes`' ROLES column. It has to
+   come from kubectl: a kubelet may not set `node-role` labels on itself.
+   `validate --cluster` reports a node with no role.
 
 The DaemonSets (node-exporter, alloy, kube-vip) start on it by
 themselves, and brick9000's board picks it up from Prometheus. Running pods
