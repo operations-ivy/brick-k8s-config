@@ -5,8 +5,10 @@
 # and severity. Keyed by the event's de-duplication key, so one subject's
 # events stay in order.
 #
-# Kept 7 days: enough to replay a week, and a consumer that was off for a
-# night catches up. One partition: a handful of events an hour.
+# Kept 30 days (7 until 2026-12-08): also the homelab's alert history, which
+# the stability reviews read (homelab-context docs/stability.md); Prometheus
+# keeps only 72 h. A consumer that was off for a night still catches up. One
+# partition: a handful of events an hour, so 30 days is a few MB.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
@@ -19,5 +21,5 @@ spec:
   replicas: 3
   config:
     cleanup.policy: delete
-    retention.ms: 604800000
+    retention.ms: 2592000000
     segment.bytes: 16777216
