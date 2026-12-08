@@ -21,6 +21,23 @@ alertmanager:
         target_matchers: ['severity = info']
         equal: [namespace]
       - target_matchers: ['alertname = InfoInhibitor']
+      # One cause, one alert (homelab-context docs/stability.md, 2026-12-08).
+      # The brick-roots rules below fire within 3 minutes of a root cause;
+      # the chart's symptoms of it wait 10-15, so by the time they'd fire
+      # they're held here. A node in a maintenance window holds everything
+      # about that node, and a downed node, the control plane or a window
+      # holds the cluster-wide scrape and API plumbing alerts, which carry no
+      # node label (one planned power-off fired ~28 alerts on 2026-11-29).
+      - source_matchers: ['alertname = BrickNodeInMaintenance']
+        target_matchers: ['alertname != BrickNodeInMaintenance']
+        equal: [node]
+      - source_matchers: ['alertname = BrickNodeDown']
+        target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|NodeSystemdServiceFailed|BrickUnitReportStale|BrickClockNotSynced"']
+        equal: [node]
+      - source_matchers: ['alertname =~ "BrickNodeDown|BrickNodeInMaintenance|BrickControlPlaneUnreachable"']
+        target_matchers: ['alertname =~ "TargetDown|PrometheusOperatorListErrors|PrometheusOperatorWatchErrors|PrometheusKubernetesListWatchFailures|KubeAPIInstanceUnreachable"']
+      - source_matchers: ['alertname = BrickControlPlaneUnreachable']
+        target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|BrickNodeDown|KubeAPIDown"']
     route:
       group_by: [alertname, namespace]
       group_wait: 10s
@@ -29,7 +46,12 @@ alertmanager:
       receiver: notify-bridge
       routes:
         - receiver: 'null'
-          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor|BrickNodeInMaintenance"']
+        # info alerts (CPUThrottlingHigh: ~15 containers in 72 h) stay in
+        # Prometheus' alerts page and off the bus (2026-12-08): nothing that
+        # lights up or pages should act on them.
+        - receiver: 'null'
+          matchers: ['severity = info']
     receivers:
       - name: 'null'
       - name: notify-bridge
@@ -209,6 +231,15 @@ prometheus-node-exporter:
   service:
     port: 19100
     targetPort: 19100
+  # A node label on every series (the pod's node), so node alerts can be
+  # matched to BrickNodeDown and maintenance windows (Alertmanager's
+  # inhibit_rules, equal: [node]).
+  prometheus:
+    monitor:
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+          action: replace
   # No CPU limit. It averages 2-6m, but each scrape runs its collectors in
   # parallel on all four cores (the systemd one walks ~700 units), and a
   # limit throttles those bursts: 27-35% of periods at 250m, the same as at
@@ -248,7 +279,7 @@ prometheus:
       - job_name: brick9000-node
         static_configs:
           - targets: ["brick9000:9100"]
-            labels: {instance: brick9000}
+            labels: {instance: brick9000, node: brick9000}
       # The front door's Caddy, on the cluster since brick9000 died
       # (2026-10-17, brick-k8s-config front-door/).
       - job_name: caddy
@@ -270,16 +301,16 @@ prometheus:
         scheme: https
         static_configs:
           - targets: ["status.brick.nozdormu.cloud"]
-            labels: {instance: brick9000}
+            labels: {instance: brick9000, node: brick9000}
       # The button lights' API (brick-cicd-config README, "The plasma API").
       - job_name: brick-plasma
         static_configs:
           - targets: ["brick9000:8766"]
-            labels: {instance: brick9000}
+            labels: {instance: brick9000, node: brick9000}
       - job_name: brick1982-node
         static_configs:
           - targets: ["brick1982:9100"]
-            labels: {instance: brick1982}
+            labels: {instance: brick1982, node: brick1982}
       # brick1982's wall panel: straylight, the neon panel
       # (operations-ivy/brick-panel, panel_*), which replaced LCARS
       # (operations-ivy/rpi_lcars, lcars_*) as the default on 2026-11-22.
@@ -288,7 +319,7 @@ prometheus:
       - job_name: straylight
         static_configs:
           - targets: ["brick1982:8767"]
-            labels: {instance: brick1982}
+            labels: {instance: brick1982, node: brick1982}
       # The Presto desk display's room sensor (operations-ivy/presto#8):
       # presto_room_* from its BME280 and LTR-559. A microcontroller on Wi-Fi,
       # so a gentler interval and a longer timeout than the hosts.
@@ -304,11 +335,11 @@ prometheus:
       - job_name: lidlesseye-node
         static_configs:
           - targets: ["lidlesseye:9100"]
-            labels: {instance: lidlesseye}
+            labels: {instance: lidlesseye, node: lidlesseye}
       - job_name: lidlesseye-mediamtx
         static_configs:
           - targets: ["lidlesseye:9998"]
-            labels: {instance: lidlesseye}
+            labels: {instance: lidlesseye, node: lidlesseye}
     # brick69 goes wardriving, out of reach for hours: a Prometheus agent on it
     # keeps scraping and remote-writes the backlog once it's home (wigle-sync's
     # pi/setup-metrics.sh), through prometheus.brick.nozdormu.cloud. The
@@ -437,6 +468,41 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "No control-plane backup metrics: the backup isn't installed on the control plane, or its node-exporter is down"
+  # Root causes (homelab-context docs/stability.md, 2026-12-08): each fires
+  # within 3 minutes, before the chart's symptoms of it (10-15 minutes), and
+  # Alertmanager's inhibit_rules hold those symptoms while it fires.
+  # BrickNodeInMaintenance goes nowhere (routed to null): it only holds a
+  # node's alerts during a window from the maintenance-window job
+  # (brick-cicd-config jenkins/bin/maintenance), so a window ends on time even
+  # if Jenkins is down.
+  brick-roots:
+    groups:
+      - name: brick-roots
+        rules:
+          - alert: BrickNodeDown
+            expr: >-
+              max by (node) (
+                (kube_node_status_condition{condition="Ready",status="true"} == 0)
+                or (up{job="kubelet",metrics_path="/metrics"} == 0)
+              )
+            for: 3m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.node }} is down or not Ready (its own symptoms are held while this fires)"
+          - alert: BrickControlPlaneUnreachable
+            expr: (max(up{job="apiserver"}) == 0) or absent(up{job="apiserver"})
+            for: 3m
+            labels:
+              severity: critical
+            annotations:
+              summary: "The k3s API server (brickronomicon) can't be reached (node and plumbing alerts are held while this fires)"
+          - alert: BrickNodeInMaintenance
+            expr: max by (node) (brick_maintenance_until_seconds) > time()
+            labels:
+              severity: none
+            annotations:
+              summary: "{{ $labels.node }} is in a maintenance window"
   # Argo CD (#42): every app should be Synced, Healthy, on automated sync and
   # on main. A failing sync, a stuck rollout or a trial left on a branch shows
   # up here instead of being noticed by chance. max by (name): one series per
