@@ -396,6 +396,15 @@ kube-state-metrics:
       memory: 100Mi
       cpu: 100m
 
+# The chart's KubeJobFailed fires while any failed Job object exists, so a
+# CronJob that failed once and succeeded the next hour stays red until its
+# history limit removes the failure (timeline-feed, a DNS blip, 2026-12-08).
+# BrickJobFailed (brick-roots below) replaces it: a CronJob's latest run, or
+# any Job of its own.
+defaultRules:
+  disabled:
+    KubeJobFailed: true
+
 # Our own alert rules. brick9000's board shows the same problems directly
 # (brick-cicd-config, brick_status/units.py); these are for Alertmanager.
 additionalPrometheusRulesMap:
@@ -497,6 +506,27 @@ additionalPrometheusRulesMap:
               severity: critical
             annotations:
               summary: "The k3s API server (brickronomicon) can't be reached (node and plumbing alerts are held while this fires)"
+          - alert: BrickJobFailed
+            expr: >-
+              (
+                (kube_job_failed{job="kube-state-metrics"} > 0)
+                unless on (namespace, job_name) kube_job_owner{owner_kind="CronJob"}
+              )
+              or
+              (
+                (kube_job_failed{job="kube-state-metrics"} > 0)
+                and on (namespace, job_name)
+                (
+                  (kube_job_status_start_time * on (namespace, job_name) group_left (owner_name) kube_job_owner{owner_kind="CronJob"})
+                  == on (namespace, owner_name) group_left ()
+                  max by (namespace, owner_name) (kube_job_status_start_time * on (namespace, job_name) group_left (owner_name) kube_job_owner{owner_kind="CronJob"})
+                )
+              )
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed (a CronJob's latest run, or a Job of its own)"
           - alert: BrickNodeInMaintenance
             expr: max by (node) (brick_maintenance_until_seconds) > time()
             labels:
