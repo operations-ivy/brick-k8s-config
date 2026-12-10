@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Move a node's LAN and internet onto the cable, through the gateway, and turn its Wi-Fi off.
+
+    scripts/wired-only <host> --dry-run   # what it would do
+    scripts/wired-only <host>             # do it
+    scripts/wired-only <host> --undo      # Wi-Fi back as the way out
+
+The router can't reach the switch, so bricktop routes the wired segment out
+(scripts/gateway); the router has a static route back, 10.77.0.0/24 via
+bricktop (the user, 2026-12-10). homelab-context network.md has the plan.
+
+Runs from the workstation over SSH as zaphod with passwordless sudo, first
+to <host> by name (its Wi-Fi), then to its wired address. Each step is
+skipped when done, so it's safe to re-run:
+
+1. preflight: the brick-wired connection is up on the node's Ethernet port
+   with an address on WIRED_SUBNET; GATEWAY answers over it; the node isn't
+   the gateway
+2. brick-wired gets a default route through GATEWAY with metric
+   WIRED_METRIC (Wi-Fi's is 600, so Wi-Fi wins whenever its radio is on:
+   that's how wifi-watchdog falls back) and the router for DNS; reapplied
+   in place, so the link and k3s stay up
+3. the router and the internet answer through the cable
+4. WIRED_MARK written: wifi-watchdog then treats Wi-Fi as the fallback
+5. the Wi-Fi radio off (detached: the SSH session over Wi-Fi drops)
+6. check over the wired address: SSH answers, the default route is the
+   cable, names resolve
+
+--undo: radio on, the mark gone, brick-wired never-default again.
+Exits 1 if any step fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import shlex
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+
+USER = "zaphod"
+WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
+WIRED_CONNECTION = "brick-wired"
+GATEWAY = "10.77.0.23"  # bricktop's wired address (scripts/gateway)
+GATEWAY_HOST = "bricktop"
+ROUTER = "192.168.1.1"
+WIRED_METRIC = 700
+WIRED_MARK = "/etc/brick/wired-only"
+
+Say = Callable[[str], None]
+
+
+class Step(Exception):
+    """A step that failed; the message says why."""
+
+
+def ssh_cmd(host: str, command: str, key_of: str | None = None) -> list[str]:
+    """key_of: check the host key against the one known under that name
+    (a node's wired address is new to known_hosts; its key isn't)."""
+    alias = ["-o", f"HostKeyAlias={key_of}"] if key_of else []
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *alias, f"{USER}@{host}", command]
+
+
+def ssh(host: str, command: str, check: bool = True) -> str:
+    out = subprocess.run(ssh_cmd(host, command), capture_output=True, text=True)
+    if check and out.returncode:
+        raise Step(f"{host}: {command[:80]}: {out.stderr.strip() or out.stdout.strip()}")
+    return out.stdout
+
+
+def wired(fields: str) -> tuple[str, str] | None:
+    """(device, address) of brick-wired, from `nmcli -g GENERAL.DEVICES,IP4.ADDRESS connection show brick-wired`."""
+    lines = [line.strip() for line in fields.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    device, address = lines[0], lines[1].split(" | ")[0]
+    try:
+        ip = ipaddress.ip_interface(address).ip
+    except ValueError:
+        return None
+    return (device, str(ip)) if ip in WIRED_SUBNET else None
+
+
+def default_device(routes: str) -> str | None:
+    """The device of the lowest-metric default route, from `ip -o -4 route show default`."""
+    best: tuple[int, str] | None = None
+    for line in routes.splitlines():
+        words = line.split()
+        if "dev" not in words:
+            continue
+        metric = int(words[words.index("metric") + 1]) if "metric" in words else 0
+        if best is None or metric < best[0]:
+            best = (metric, words[words.index("dev") + 1])
+    return best[1] if best else None
+
+
+def modify_args(on: bool) -> list[str]:
+    """nmcli connection modify arguments for brick-wired: the way out, or not."""
+    if on:
+        return ["ipv4.never-default", "no", "ipv4.gateway", GATEWAY,
+                "ipv4.route-metric", str(WIRED_METRIC), "ipv4.dns", ROUTER]
+    return ["ipv4.never-default", "yes", "ipv4.gateway", "", "ipv4.route-metric", "-1", "ipv4.dns", ""]
+
+
+def modify(host: str, device: str, on: bool) -> None:
+    args = " ".join(shlex.quote(a) for a in modify_args(on))
+    ssh(host, f"sudo nmcli connection modify {WIRED_CONNECTION} {args} && sudo nmcli device reapply {shlex.quote(device)}")
+
+
+def move(host: str, dry: bool, say: Say) -> None:
+    say("1. preflight")
+    if host == GATEWAY_HOST:
+        raise Step(f"{host} is the gateway: it keeps its Wi-Fi")
+    link = wired(ssh(host, f"nmcli -g GENERAL.DEVICES,IP4.ADDRESS connection show {WIRED_CONNECTION}"))
+    if link is None:
+        raise Step(f"{host} has no active {WIRED_CONNECTION} on {WIRED_SUBNET}: scripts/join-worker first")
+    device, address = link
+    ssh(host, f"ping -q -c 2 -W 2 -I {device} {GATEWAY} >/dev/null")
+    say(f"  {device} {address}, {GATEWAY} answers")
+    if dry:
+        say(f"  dry run: would route {host} through {GATEWAY} (metric {WIRED_METRIC}), mark it, turn its Wi-Fi off")
+        return
+
+    say("2. the cable's default route")
+    modify(host, device, on=True)
+
+    say("3. through the cable")
+    ssh(host, f"ping -q -c 3 -W 2 -I {device} {ROUTER} >/dev/null")
+    ssh(host, f"curl -s -m 10 -o /dev/null --interface {device} https://1.1.1.1/")
+    say(f"  {ROUTER} and the internet answer through {device}")
+
+    say("4. the mark")
+    ssh(host, f"sudo mkdir -p {shlex.quote(str(WIRED_MARK).rsplit('/', 1)[0])} && sudo touch {WIRED_MARK}")
+
+    say("5. Wi-Fi off (this SSH session goes with it)")
+    ssh(host, "sudo systemd-run --unit=wired-only-radio --collect sh -c 'sleep 2; nmcli radio wifi off'")
+
+    say(f"6. check over {address}")
+    deadline = time.monotonic() + 90
+    while True:
+        out = subprocess.run(ssh_cmd(address, "ip -o -4 route show default; nmcli radio wifi; getent hosts github.com",
+                                     key_of=host),
+                             capture_output=True, text=True)
+        if out.returncode == 0 and default_device(out.stdout) == device and "disabled" in out.stdout:
+            break
+        if time.monotonic() > deadline:
+            raise Step(f"{address} doesn't answer with its default on {device} and Wi-Fi off: "
+                       f"{out.stderr.strip() or out.stdout.strip()} (if the cable can't reach the router, "
+                       f"wifi-watchdog turns Wi-Fi back on within 3 minutes; --undo puts it back for good)")
+        time.sleep(5)
+    say(f"  {host} reached at {address}: default via {device}, Wi-Fi off, names resolve")
+    say(f"  reach it by name from here: an ssh_config entry, Host {host} / HostName {address} / HostKeyAlias {host}")
+
+
+def undo(host: str, dry: bool, say: Say) -> None:
+    say("undo: Wi-Fi on, the mark gone, the cable not the way out")
+    link = wired(ssh(host, f"nmcli -g GENERAL.DEVICES,IP4.ADDRESS connection show {WIRED_CONNECTION}"))
+    if link is None:
+        raise Step(f"{host} has no active {WIRED_CONNECTION}")
+    if dry:
+        return
+    ssh(host, f"sudo rm -f {WIRED_MARK} && sudo nmcli radio wifi on")
+    ssh(host, "for i in $(seq 1 30); do ip -o -4 route show default | grep -q wlan0 && exit 0; sleep 2; done; exit 1")
+    modify(host, link[0], on=False)
+    say(f"  {host}: Wi-Fi is the way out again")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Move a node's LAN and internet onto the cable, through the gateway.")
+    parser.add_argument("host", help="the node, by name (reached over its Wi-Fi first), or its wired address for --undo")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--undo", action="store_true")
+    args = parser.parse_args()
+    try:
+        (undo if args.undo else move)(args.host, args.dry_run, print)
+    except Step as e:
+        print(f"wired-only: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
