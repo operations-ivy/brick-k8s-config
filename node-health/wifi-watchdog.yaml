@@ -18,7 +18,18 @@
 # NetworkManager doesn't always do it itself (tried on brick666 2026-11-17:
 # wlan0 stayed disconnected, and `nmcli device connect` straight after the
 # reload failed before the scan had found the network).
-# Then it waits 40 checks (10 minutes) before it may reload again. Every event goes to its log
+# Then it waits 40 checks (10 minutes) before it may reload again.
+#
+# On the cable (since 2026-12-10): a node whose LAN and internet go through
+# bricktop, the wired segment's gateway (scripts/gateway; homelab-context
+# network.md), has WIRED_MARK (/etc/brick/wired-only, written by the setup
+# that turned its Wi-Fi off). Its cable default route has metric 700 and
+# Wi-Fi's has 600, so turning the radio on is the whole failover. Then the
+# check is the router through the cable (ping -I eth0 192.168.1.1: the
+# cable, bricktop and bricktop's Wi-Fi at once). After 12 failed checks
+# (3 minutes) with the radio off, it turns the radio on and connects; once
+# the cable has answered 20 checks in a row (5 minutes) with the radio on,
+# it turns it off again. No driver reloads in this mode. Every event goes to its log
 # (Loki: {namespace="kube-system", container="wifi-watchdog"}).
 #
 # It runs in the host's namespaces (nsenter into PID 1), with the host's ip,
@@ -66,6 +77,10 @@ spec:
               COOLDOWN_CHECKS=${COOLDOWN_CHECKS:-40}
               MODULES=${MODULES:-/sys/module}
               CHECKS=${CHECKS:-0}  # 0: forever; the tests set a count
+              WIRED_MARK=${WIRED_MARK:-/etc/brick/wired-only}
+              WIRED_IFACE=${WIRED_IFACE:-eth0}
+              WIRED_TARGET=${WIRED_TARGET:-192.168.1.1}
+              RECOVER_CHECKS=${RECOVER_CHECKS:-20}
 
               log() { echo "wifi-watchdog: $*"; }
 
@@ -113,11 +128,47 @@ spec:
                   log "couldn't connect $IFACE (tried: ${profiles[*]:-no Wi-Fi profiles})"
               }
 
-              log "watching $IFACE: reload after $FAILS_BEFORE_RELOAD failed checks ${INTERVAL}s apart"
-              fails=0 cooldown=0 down=0 n=0 last_profile=
+              # On the cable: the router answers through it.
+              wired_healthy() {
+                  ping -q -c 3 -W 2 -I "$WIRED_IFACE" "$WIRED_TARGET" >/dev/null 2>&1
+              }
+              radio_on() { [[ $(nmcli radio wifi 2>/dev/null) == enabled ]]; }
+              # One check on the cable: fall back to Wi-Fi, or come back.
+              wired_check() {
+                  if wired_healthy; then
+                      (( down )) && log "the cable answers again"
+                      fails=0 down=0
+                      if radio_on; then
+                          good=$((good + 1))
+                          if (( good >= RECOVER_CHECKS )); then
+                              log "the cable has answered $good checks: Wi-Fi off, back on the cable"
+                              nmcli radio wifi off || log "nmcli radio wifi off failed"
+                              good=0
+                          fi
+                      fi
+                  else
+                      good=0 fails=$((fails + 1))
+                      (( down )) || log "no answer from $WIRED_TARGET through $WIRED_IFACE (bricktop, the gateway?)"
+                      down=1
+                      if (( fails >= FAILS_BEFORE_RELOAD )) && ! radio_on; then
+                          log "falling back to Wi-Fi after $fails failed checks"
+                          nmcli radio wifi on || log "nmcli radio wifi on failed"
+                          connect
+                          fails=0
+                      fi
+                  fi
+              }
+              if [[ -e $WIRED_MARK ]]; then
+                  log "on the cable ($WIRED_MARK): Wi-Fi on after $FAILS_BEFORE_RELOAD failed checks, off after $RECOVER_CHECKS good ones"
+              else
+                  log "watching $IFACE: reload after $FAILS_BEFORE_RELOAD failed checks ${INTERVAL}s apart"
+              fi
+              fails=0 cooldown=0 down=0 n=0 good=0 last_profile=
               while (( CHECKS == 0 || n < CHECKS )); do
                   n=$((n + 1))
-                  if healthy; then
+                  if [[ -e $WIRED_MARK ]]; then
+                      wired_check
+                  elif healthy; then
                       (( down )) && log "$IFACE is back"
                       fails=0 down=0
                       profile=$(nmcli -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null)
