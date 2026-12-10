@@ -1,6 +1,7 @@
 # Grafana dashboard: every host's CPU temperature over weeks, from the
 # long-term `brick:` series in VictoriaMetrics (monitoring/victoriametrics.yaml,
-# 90 days). Opens on the last 14 days; ?var-host=brick9000 for one host.
+# 90 days), and the rooms' temperatures (the ecobee, brick1982, the Presto).
+# Opens on the last 14 days; ?var-host=brick9000 for one host.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -37,6 +38,75 @@ data:
         }
       ],
       "panels": [
+        {
+          "type": "timeseries",
+          "title": "Rooms, 5-minute average (°F)",
+          "description": "The ecobee (Home Assistant), brick1982's panel sensor and the Presto's, on one graph. Not filtered by Host.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "expr": "brick:room_temp_fahrenheit:avg5m",
+              "legendFormat": "{{sensor}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "fahrenheit",
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": 900000,
+                "lineInterpolation": "smooth",
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisSoftMin": 60,
+                "axisSoftMax": 85,
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "mean",
+                "min",
+                "max",
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "id": 3
+        },
         {
           "type": "timeseries",
           "title": "CPU temperature, 5-minute average",
@@ -119,7 +189,7 @@ data:
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 0
+            "y": 10
           },
           "id": 1
         },
@@ -205,7 +275,7 @@ data:
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 10
+            "y": 20
           },
           "id": 2
         }

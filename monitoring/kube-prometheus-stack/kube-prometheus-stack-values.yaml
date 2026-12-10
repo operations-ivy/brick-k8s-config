@@ -455,6 +455,17 @@ additionalPrometheusRulesMap:
                 max_over_time(node_hwmon_temp_celsius{chip=~"thermal_thermal_zone0|platform_coretemp_0"}[5m])
                 * on (instance, job) group_left (nodename) node_uname_info
               )
+          # The rooms, in °F, one series per sensor (the user, 2026-12-09:
+          # the ecobee, brick1982's panel and the Presto on one graph).
+          - record: brick:room_temp_fahrenheit:avg5m
+            labels: {sensor: ecobee}
+            expr: avg(avg_over_time(hass_climate_current_temperature_celsius{entity="climate.thermostat"}[5m])) * 9 / 5 + 32
+          - record: brick:room_temp_fahrenheit:avg5m
+            labels: {sensor: brick1982}
+            expr: avg(avg_over_time(panel_room_temperature_fahrenheit{instance="brick1982"}[5m]))
+          - record: brick:room_temp_fahrenheit:avg5m
+            labels: {sensor: presto}
+            expr: avg(avg_over_time(presto_room_temperature_fahrenheit{instance="presto"}[5m]))
   brick-units:
     groups:
       - name: brick-units
