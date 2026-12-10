@@ -26,8 +26,11 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
    (added to an existing file, never replacing it); an amd64 node also gets
    AMD64_TAINT there, so nothing lands on it unless it tolerates the taint
    (most images here are arm64 only). k3s applies node-taint when the node
-   registers, so it has to be there before step 7. A running agent whose
-   config or server URL changed is restarted
+   registers, so it has to be there before step 7. Pods get DNS from
+   POD_RESOLV, the router's IPv4 address only (resolv-conf): the host's
+   own resolv.conf follows its Wi-Fi, and an IPv6 server copied from it
+   into CoreDNS fails once the node is on the cable (2026-12-10). A
+   running agent whose config or server URL changed is restarted
 5. persistent journald, 4 days, size-capped by disk type
 6. monitor-radio rules: a known monitor-mode Wi-Fi dongle, plugged in here
    now or later, is named wlmon0 and left alone by NetworkManager, for
@@ -74,6 +77,10 @@ AGENT_ENV = "/etc/systemd/system/k3s-agent.service.env"
 # The hosts' own Ethernet segment (the GS308): static addresses, no gateway.
 WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
 WIRED_CONNECTION = "brick-wired"
+POD_RESOLV = "/etc/brick/resolv.conf"
+POD_RESOLV_COMMENT = "# Pods' DNS: the router, IPv4 only, whatever the host's Wi-Fi says."
+POD_RESOLV_TEXT = ("# Pods' DNS (k3s resolv-conf, scripts/join-worker): the router, IPv4 only.\n"
+                   "nameserver 192.168.1.1\n")
 REGISTRIES = Path(__file__).resolve().parent.parent / "k3s" / "registries.yaml"
 REGISTRIES_ON_NODE = "/etc/rancher/k3s/registries.yaml"
 DAEMONSETS = ("prometheus-node-exporter", "alloy")
@@ -295,6 +302,13 @@ def with_node_net(config: str, ip: str, iface: str) -> str:
     return "\n".join([comments[0], f"node-ip: {ip}", comments[1], f"flannel-iface: {iface}", *lines]) + "\n"
 
 
+def with_resolv_conf(config: str) -> str:
+    """config.yaml with resolv-conf set to POD_RESOLV, keeping every other line."""
+    lines = [line for line in config.splitlines()
+             if not line.startswith("resolv-conf:") and line != POD_RESOLV_COMMENT]
+    return "\n".join([*lines, POD_RESOLV_COMMENT, f"resolv-conf: {POD_RESOLV}"]) + "\n"
+
+
 def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
     say(f"preflight on {host}")
     machine = ssh(host, "uname -m").strip()
@@ -358,6 +372,14 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
         else:
             say(f"taint the node {AMD64_TAINT}")
             new_config = with_node_taint(new_config, AMD64_TAINT)
+    with_dns = with_resolv_conf(new_config)
+    if with_dns == new_config:
+        say(f"pods' DNS: already {POD_RESOLV}")
+    else:
+        say(f"pods' DNS from {POD_RESOLV}, the router over IPv4")
+        new_config = with_dns
+    if not dry and ssh(host, f"cat {POD_RESOLV} 2>/dev/null || true") != POD_RESOLV_TEXT:
+        ssh(host, f"sudo install -d /etc/brick && sudo tee {POD_RESOLV} >/dev/null", input=POD_RESOLV_TEXT)
     restart = False
     if new_config != config and not dry:
         ssh(host, "sudo install -d /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null",
