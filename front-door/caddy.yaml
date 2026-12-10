@@ -89,6 +89,14 @@ data:
     		root * /srv/timeline
     		file_server
     	}
+    	# deps: the technical map (d3), the page and the curated topology from
+    	# ConfigMaps (deps-site.yaml), cluster.json from the deps-feed job every
+    	# ten minutes (deps.yaml). Static, like the timeline.
+    	@deps host deps.brick.nozdormu.cloud
+    	handle @deps {
+    		root * /srv/deps
+    		file_server
+    	}
     	# lidlesseye, the Pi Zero camera (brick-cicd-config lidlesseye/), outside
     	# the cluster: MediaMTX's HLS player and stream under /cam/, by address
     	# (pods can't resolve the router's bare host names). Everything else on
@@ -190,7 +198,7 @@ spec:
         app.kubernetes.io/name: caddy
       annotations:
         # Restart when the Caddyfile changes (bump by hand with it).
-        brick/caddyfile-rev: "11"
+        brick/caddyfile-rev: "12"
     spec:
       nodeSelector:
         chuck.io/storage-node: "true"
@@ -206,6 +214,7 @@ spec:
             - {name: caddyfile, mountPath: /etc/caddy}
             - {name: catalog, mountPath: /srv/catalog, readOnly: true}
             - {name: timeline, mountPath: /srv/timeline, readOnly: true}
+            - {name: deps, mountPath: /srv/deps, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: porkbun, mountPath: /run/secrets/porkbun, readOnly: true}
           readinessProbe:
@@ -235,6 +244,13 @@ spec:
               - configMap: {name: timeline-site}
               - configMap: {name: timeline-vendor}
               - configMap: {name: timeline-feed, optional: true}
+        # deps.brick.nozdormu.cloud: the same, from deps-site.yaml and deps.yaml.
+        - name: deps
+          projected:
+            sources:
+              - configMap: {name: deps-site}
+              - configMap: {name: deps-vendor}
+              - configMap: {name: deps-feed, optional: true}
         - name: data
           persistentVolumeClaim:
             claimName: caddy-data

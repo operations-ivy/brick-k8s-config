@@ -614,6 +614,35 @@ docker buildx build --builder brick2000-arm64 --platform linux/arm64 \
 - `status` redirects to Grafana's hosts dashboard (the board's web mirror
   ran on brick9000); `volume` answers 503 until brick9000 is back.
 
+### deps.brick.nozdormu.cloud: the technical map (since 2026-12-10)
+
+Six views drawn with d3, in the Retro CRT theme, served by Caddy straight
+from ConfigMaps (like the timeline): **topology** (hosts, the cable, Wi-Fi,
+the internet), **dependencies** (every workload and what its config names:
+services, hosts, outside sites, volumes, routes), **data flow** (curated
+Sankey diagrams, one per flow), **storage** (each host's real disks with the
+claims on them), **placement** (what each node runs, by its requests) and
+**routes** (a request's way from the router to a node). Click anything for
+detail; keys 1-6 switch views.
+
+- **Two halves.** `front-door/deps/topology.yaml` is curated: hosts,
+  addresses, links, outside services, the Caddy routes and the data flows,
+  each hop with its source in the repos. The rest is live: the `deps-feed`
+  CronJob (`front-door/deps.yaml`) reads the cluster and Prometheus every ten
+  minutes and writes `cluster.json` into its own ConfigMap `deps-feed`.
+- **What talks to what** comes from each workload's env, args and mounted
+  ConfigMaps: a `name.namespace` service, a `://name:port` in its own
+  namespace, a curated host's address or name, a curated outside domain. The
+  feed records where it found one (`env LOKI_URL`), never the value, and
+  never reads Secrets (its ClusterRole only lists, and has no `secrets`).
+- **Edit** the files in `front-door/deps/` and run `scripts/build-deps`,
+  which writes `front-door/deps-site.yaml` (Argo CD doesn't read
+  subfolders). `tests/test_deps.py` fails while it's stale, and checks every
+  flow hop names something real. Vendored files: `front-door/deps/vendor/README.md`.
+- **Health:** `deps_feed_success` and `deps_feed_last_success_timestamp_seconds`
+  in the Pushgateway; a failed run is BrickJobFailed. A failed run keeps the
+  last `cluster.json`.
+
 ### No more .local names
 
 The last one, `grafana.local`, was retired on 2026-10-10 once wigle-console
