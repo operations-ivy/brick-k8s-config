@@ -20,6 +20,12 @@ singleBinary:
   persistence:
     enabled: true
     size: 10Gi
+    # Keep the claim when Loki is scaled down or its StatefulSet deleted: the
+    # chart's default (Delete) lost the logs on 2026-12-10, when
+    # scripts/move-volume stopped Loki to move it and the claim, and with it
+    # the local-path volume, went before the copy.
+    whenScaled: Retain
+    whenDeleted: Retain
   resources:
     requests:
       memory: 256Mi

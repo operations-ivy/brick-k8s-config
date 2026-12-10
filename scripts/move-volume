@@ -12,14 +12,19 @@ the pin (the PV's nodeAffinity) can't be edited. So (the plan agreed
    target node is Ready and matches the app's nodeSelector; SSH and sudo
    work on both hosts; the app (a Deployment, a StatefulSet, or a
    StatefulSet run by a Prometheus) and its Argo CD Application are found
-2. Argo CD paused: `root` first (it would put the app's sync policy back),
-   then the app; both are always resumed at the end, even after a failure
+2. the old PV set to Retain, before anything stops: a StatefulSet whose
+   claim policy is whenScaled: Delete (Loki's chart default) deletes the
+   claim when scaled to 0, and a local-path PV left on Delete takes the
+   folder with it (Loki's logs, 2026-12-10); it stays on Retain if the move
+   fails. Then Argo CD paused: `root`
+   first (it would put the app's sync policy back), then the app; both
+   are always resumed at the end, even after a failure
 3. the app stopped (replicas 0) and its pods gone
 4. the folder copied, same path, source -> target (tar over SSH through
    this workstation; ownership and modes kept), then compared: file count
    and bytes. The source keeps its copy
-5. rebound: the old PV set to Retain (so deleting it never deletes the
-   data), the PVC and PV deleted, the PV re-created with the same name,
+5. rebound: the PVC (if the StatefulSet hasn't already) and PV deleted,
+   the PV re-created with the same name,
    path and annotations but pinned to the target, the PVC re-created bound
    to it. Both old manifests are saved to --backup first
 6. the app started again (its replicas as before), Ready on the target
@@ -47,7 +52,11 @@ USER = "zaphod"
 STORAGE_CLASS = "local-path"
 ROOT_APP = "root"
 TRACKING = "argocd.argoproj.io/tracking-id"
-BIND_ANNOTATIONS = ("pv.kubernetes.io/bind-completed", "pv.kubernetes.io/bound-by-controller")
+# Not carried over: the binding's, and kubectl's last-applied-configuration
+# (it held volumeName, which Argo CD's next sync then tried to strip from an
+# immutable spec: the Pushgateway and VictoriaMetrics, 2026-12-10).
+DROPPED_ANNOTATIONS = ("pv.kubernetes.io/bind-completed", "pv.kubernetes.io/bound-by-controller",
+                       "kubectl.kubernetes.io/last-applied-configuration")
 PROMETHEUS = "Prometheus"  # a StatefulSet the Prometheus operator owns: scale the Prometheus
 
 Say = Callable[[str], None]
@@ -118,7 +127,7 @@ def moved_pv(pv: dict, node: str) -> dict:
                         "namespace": claim["namespace"], "name": claim["name"]}
     spec["nodeAffinity"] = {"required": {"nodeSelectorTerms": [{"matchExpressions": [
         {"key": "kubernetes.io/hostname", "operator": "In", "values": [node]}]}]}}
-    annotations = {k: v for k, v in meta.get("annotations", {}).items() if k not in BIND_ANNOTATIONS}
+    annotations = {k: v for k, v in meta.get("annotations", {}).items() if k not in DROPPED_ANNOTATIONS}
     return {"apiVersion": "v1", "kind": "PersistentVolume",
             "metadata": {"name": meta["name"], "labels": meta.get("labels", {}), "annotations": annotations},
             "spec": spec}
@@ -128,7 +137,7 @@ def moved_pvc(pvc: dict) -> dict:
     """The same claim, bound straight to its volume (re-created by moved_pv)."""
     meta = pvc["metadata"]
     annotations = {k: v for k, v in meta.get("annotations", {}).items()
-                   if k not in BIND_ANNOTATIONS and not k.startswith("volume.")}
+                   if k not in DROPPED_ANNOTATIONS and not k.startswith("volume.")}
     spec = {k: pvc["spec"][k] for k in ("accessModes", "resources", "storageClassName", "volumeMode")
             if k in pvc["spec"]}
     spec["volumeName"] = pvc["spec"]["volumeName"]
@@ -186,6 +195,10 @@ def scale(namespace: str, app: App, replicas: int) -> None:
 def set_auto_sync(app: str, on: bool) -> None:
     patch = {"spec": {"syncPolicy": {"automated": {"prune": True, "selfHeal": True} if on else None}}}
     kubectl("-n", "argocd", "patch", "application", app, "--type=merge", "-p", json.dumps(patch))
+
+
+def set_reclaim_policy(pv: str, policy: str) -> None:
+    kubectl("patch", "pv", pv, "-p", json.dumps({"spec": {"persistentVolumeReclaimPolicy": policy}}))
 
 
 def wait(what: str, done: Callable[[], bool], seconds: int = 600) -> None:
@@ -254,7 +267,8 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
     paused: list[str] = []
     stopped = rebound = False
     try:
-        say("2. Argo CD paused")
+        say("2. old PV kept whatever happens; Argo CD paused")
+        set_reclaim_policy(pv["metadata"]["name"], "Retain")
         for name in (ROOT_APP, app.argo):
             if name and name not in paused:
                 set_auto_sync(name, False)
@@ -279,9 +293,8 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
         backup.mkdir(parents=True, exist_ok=True)
         (backup / f"{claim}.pvc.json").write_text(json.dumps(pvc, indent=1))
         (backup / f"{pv['metadata']['name']}.pv.json").write_text(json.dumps(pv, indent=1))
-        kubectl("patch", "pv", pv["metadata"]["name"], "-p", '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}')
         rebound = True  # from here the old binding is going: no going back by restarting
-        kubectl("-n", namespace, "delete", "pvc", claim, "--wait=true")
+        kubectl("-n", namespace, "delete", "pvc", claim, "--wait=true", "--ignore-not-found")
         kubectl("delete", "pv", pv["metadata"]["name"], "--wait=true")
         new_pv = moved_pv(pv, node)
         # create, not apply: apply's last-applied-configuration would hold
@@ -301,6 +314,10 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
         wait(f"{app.name} Ready on {node}", ready)
         say(f"  {app.name} Ready on {node}")
     except Step:
+        if not rebound:
+            # Never back to Delete here: if the StatefulSet already deleted the
+            # claim, the PV is Released and Delete would take the folder.
+            say(f"  the old PV {pv['metadata']['name']} stays on Retain; set it back by hand once its claim is bound")
         if stopped and not rebound:
             try:
                 scale(namespace, app, app.replicas)
