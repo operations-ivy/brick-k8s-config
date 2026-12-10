@@ -145,7 +145,7 @@ def parked(node: dict) -> bool:
 
 def skipped_nodes() -> dict[str, str]:
     """NODES to leave out, each with why: parked, or not in the cluster at all.
-    None when the cluster can't be asked (or lists no nodes)."""
+    Empty when the cluster can't be asked (or lists no nodes)."""
     try:
         out = run(["kubectl", "get", "nodes", "-o", "json"])
         items = json.loads(out.stdout)["items"] if out.returncode == 0 else []
@@ -153,9 +153,10 @@ def skipped_nodes() -> dict[str, str]:
         return {}
     if not items:
         return {}
-    skip = {n["metadata"]["name"]: "cordoned and NotReady" for n in items if parked(n)}
     present = {n["metadata"]["name"] for n in items}
-    return skip | {node: "not in the cluster" for node in NODES if node not in present}
+    parked_names = {n["metadata"]["name"] for n in items if parked(n)}
+    return (dict.fromkeys(parked_names, "cordoned and NotReady")
+            | {node: "not in the cluster" for node in NODES if node not in present})
 
 
 def node_images(node: str) -> dict[str, set[str]]:

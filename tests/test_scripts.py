@@ -142,7 +142,7 @@ class PruneTests(unittest.TestCase):
         self.assertFalse(prune.parked(node(False, "Unknown")))  # down by accident: a real failure
         self.assertFalse(prune.parked({"metadata": {}}))
 
-    def test_skipped_nodes_without_the_cluster_is_none(self):
+    def test_skipped_nodes_without_the_cluster_is_empty(self):
         with mock.patch.object(prune, "run", side_effect=FileNotFoundError):
             self.assertEqual(prune.skipped_nodes(), {})
         with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=1, stdout="")):
