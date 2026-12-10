@@ -17,7 +17,8 @@ PATH = "/var/lib/rancher/k3s/storage/pvc-1_monitoring_data"
 PV = {
     "metadata": {"name": "pvc-1", "uid": "u1", "resourceVersion": "9",
                  "annotations": {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path",
-                                 "pv.kubernetes.io/bound-by-controller": "yes"}},
+                                 "pv.kubernetes.io/bound-by-controller": "yes",
+                                 "kubectl.kubernetes.io/last-applied-configuration": "{}"}},
     "spec": {"capacity": {"storage": "1Gi"}, "accessModes": ["ReadWriteOnce"],
              "persistentVolumeReclaimPolicy": "Delete", "storageClassName": "local-path",
              "hostPath": {"path": PATH, "type": "DirectoryOrCreate"},
@@ -30,6 +31,7 @@ PVC = {
     "metadata": {"name": "data", "namespace": "monitoring", "uid": "c1", "labels": {"app": "x"},
                  "annotations": {"pv.kubernetes.io/bind-completed": "yes",
                                  "volume.kubernetes.io/selected-node": "brick2000",
+                                 "kubectl.kubernetes.io/last-applied-configuration": '{"spec":{"volumeName":"pvc-1"}}',
                                  "note": "kept"}},
     "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}},
              "storageClassName": "local-path", "volumeMode": "Filesystem", "volumeName": "pvc-1"},
