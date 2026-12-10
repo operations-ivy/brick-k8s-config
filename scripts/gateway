@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Make a host the wired segment's way out: NAT from the switch out its Wi-Fi, idempotently.
+
+    scripts/gateway bricktop             # do it
+    scripts/gateway bricktop --dry-run   # only show what it would do
+
+The nodes share a switch (WIRED_SUBNET) with no router on it, so each one
+reached the LAN and the internet over its own Wi-Fi. The router can't be
+cabled to the switch (it's in another room), and its band steering has to
+stay on (turning it off loses the 2.4 GHz network the Ring cameras need), so
+one host with good Wi-Fi carries everyone's way out instead: the user,
+2026-12-09, chose bricktop (Intel Wi-Fi, not the Pis' brcmfmac that band
+steering wedged). Everything on the cable, router included, is the end
+state, with the homelab plan's home cloud and NFS (homelab-context
+docs/network.md).
+
+Runs from the workstation over SSH as zaphod with passwordless sudo on
+<host>. Each step is skipped when already done, so it's safe to re-run:
+
+1. preflight: SSH and sudo work, nft is installed, the host has an address
+   on WIRED_SUBNET, and its default route (the uplink) isn't on the cable
+2. IPv4 forwarding on, kept across reboots in SYSCTL (k3s turns it on too,
+   but only while it runs)
+3. RULES: an nft table of its own, brick_gateway, that masquerades
+   WIRED_SUBNET out the uplink. k3s' iptables-nft tables are left alone,
+   and so is /etc/nftables.conf: its `flush ruleset` would wipe k3s' rules,
+   so the stock nftables service stays disabled
+4. UNIT loads RULES at boot (`systemctl stop brick-gateway` takes it away),
+   restarted when RULES changed
+5. check: the table is loaded with the uplink in it
+
+The nodes then route their default through the gateway's wired address
+(scripts/join-worker's brick-wired connection). Exits 1 if any step fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import shlex
+import subprocess
+import sys
+
+USER = "zaphod"
+WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
+TABLE = "brick_gateway"
+RULES = "/etc/brick-gateway.nft"
+SYSCTL = "/etc/sysctl.d/90-brick-gateway.conf"
+UNIT = "/etc/systemd/system/brick-gateway.service"
+NFT = "/usr/sbin/nft"
+
+
+class Step(Exception):
+    """A step that failed; the message says why."""
+
+
+def rules(subnet: ipaddress.IPv4Network, uplink: str) -> str:
+    """The nft file: re-creates the table, so loading it twice is the same as once."""
+    return f"""# The wired segment's way out (brick-k8s-config scripts/gateway).
+table ip {TABLE}
+delete table ip {TABLE}
+table ip {TABLE} {{
+\tchain postrouting {{
+\t\ttype nat hook postrouting priority srcnat + 10; policy accept;
+\t\tip saddr {subnet} ip daddr != {subnet} oifname "{uplink}" masquerade
+\t}}
+}}
+"""
+
+
+def unit() -> str:
+    return f"""# brick-k8s-config scripts/gateway
+[Unit]
+Description=NAT the wired segment out to the LAN and the internet
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={NFT} -f {RULES}
+ExecStop={NFT} delete table ip {TABLE}
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+SYSCTL_TEXT = "# brick-k8s-config scripts/gateway: route the wired segment\nnet.ipv4.ip_forward = 1\n"
+
+
+def uplink(routes: str) -> str | None:
+    """The default route's device, from `ip -o -4 route show default`
+    (the lowest metric when there are several)."""
+    best: tuple[int, str] | None = None
+    for line in routes.splitlines():
+        words = line.split()
+        if "dev" not in words:
+            continue
+        device = words[words.index("dev") + 1]
+        metric = int(words[words.index("metric") + 1]) if "metric" in words else 0
+        if best is None or metric < best[0]:
+            best = (metric, device)
+    return best[1] if best else None
+
+
+def wired_device(addresses: str, subnet: ipaddress.IPv4Network = WIRED_SUBNET) -> str | None:
+    """The device with an address on the subnet, from `ip -o -4 addr show`."""
+    for line in addresses.splitlines():
+        words = line.split()
+        if len(words) >= 4 and words[2] == "inet":
+            if ipaddress.ip_interface(words[3]).ip in subnet:
+                return words[1]
+    return None
+
+
+def run(cmd: list[str], input: str | None = None, check: bool = False) -> subprocess.CompletedProcess:
+    out = subprocess.run(cmd, input=input, capture_output=True, text=True)
+    if check and out.returncode:
+        raise Step(f"{' '.join(cmd[-1:])[:80]}: {out.stderr.strip() or out.stdout.strip()}")
+    return out
+
+
+def ssh(host: str, command: str, input: str | None = None, check: bool = True) -> str:
+    return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"{USER}@{host}", command],
+               input=input, check=check).stdout
+
+
+def put(host: str, path: str, text: str, dry: bool, say) -> bool:
+    """Write path on host if it differs; True when it changed (or would)."""
+    if ssh(host, f"sudo cat {shlex.quote(path)} 2>/dev/null", check=False) == text:
+        say(f"  {path}: up to date")
+        return False
+    say(f"  {path}: {'would write' if dry else 'writing'}")
+    if not dry:
+        ssh(host, f"sudo tee {shlex.quote(path)} >/dev/null", input=text)
+    return True
+
+
+def gateway(host: str, dry: bool, say) -> None:
+    say("1. preflight")
+    ssh(host, f"sudo -n true && test -x {NFT}")
+    wired = wired_device(ssh(host, "ip -o -4 addr show"))
+    if not wired:
+        raise Step(f"{host} has no address on {WIRED_SUBNET}: run scripts/join-worker first")
+    out = uplink(ssh(host, "ip -o -4 route show default"))
+    if not out or out == wired:
+        raise Step(f"{host}'s default route isn't off the cable (it's {out}): nothing to route to")
+    say(f"  wired {wired}, uplink {out}")
+
+    say("2. forwarding")
+    if put(host, SYSCTL, SYSCTL_TEXT, dry, say) and not dry:
+        ssh(host, f"sudo sysctl -q -p {SYSCTL}")
+
+    say("3-4. the nft table and its unit")
+    changed = put(host, RULES, rules(WIRED_SUBNET, out), dry, say)
+    changed |= put(host, UNIT, unit(), dry, say)
+    if dry:
+        return
+    if changed:
+        ssh(host, f"sudo systemctl daemon-reload && sudo systemctl enable -q brick-gateway && "
+                  f"sudo systemctl restart brick-gateway")
+    else:
+        ssh(host, "sudo systemctl enable -q --now brick-gateway")
+
+    say("5. check")
+    table = ssh(host, f"sudo {NFT} list table ip {TABLE}")
+    if f'oifname "{out}"' not in table or "masquerade" not in table:
+        raise Step(f"table {TABLE} isn't loaded as written:\n{table}")
+    say(f"  {TABLE} loaded: {WIRED_SUBNET} goes out {out}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("host")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    try:
+        gateway(args.host, args.dry_run, print)
+    except Step as e:
+        print(f"gateway: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

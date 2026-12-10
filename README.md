@@ -29,8 +29,13 @@ k3s ships Traefik and ServiceLB by default. Keep Traefik; turn ServiceLB off
 nodes (Spegel)").
 
 The hosts also share a wired segment, a GS308 switch on 10.77.0.0/24 with
-static addresses and no gateway (the internet stays on Wi-Fi), and k3s runs
-over it ("Host-to-host traffic on the cable"). The server's config.yaml has
+static addresses, and k3s runs over it ("Host-to-host traffic on the
+cable"). The router can't reach the switch, so **bricktop is the segment's
+way out** (2026-12-09): `scripts/gateway bricktop` masquerades 10.77.0.0/24
+out its Wi-Fi (an nft table of its own, `brick_gateway`, loaded by
+`brick-gateway.service`; never `/etc/nftables.conf`, whose `flush ruleset`
+would wipe k3s' rules). Until a node's default route moves onto the cable,
+its internet stays on its own Wi-Fi. The server's config.yaml has
 `node-ip: 10.77.0.20`, `flannel-iface: eth0` and
 `tls-san: [<main-node-ip>, 10.77.0.20]`; agents dial `https://10.77.0.20:6443`.
 
