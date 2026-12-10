@@ -713,6 +713,25 @@ additionalPrometheusRulesMap:
               severity: critical
             annotations:
               summary: "{{ $labels.instance }} is at {{ $value | printf \"%.1f\" }} °C, past the Pi's 80 °C throttle point"
+      # Every Pi's firmware undervoltage flag (rpi_volt hwmon, in0): 1 while
+      # the supply sags below the Pi's undervoltage line. Dips under load
+      # last seconds, shorter than a scrape, so any sighting in 10 minutes
+      # counts, and the alert clears 10 minutes after the last one. A sagging supply also caps the
+      # CPU and can corrupt the disk: swap it (hosts.md, Spare hardware).
+      # nodename from node_uname_info: wired nodes' instance is an address.
+      - name: brick-power
+        rules:
+          - alert: BrickNodeUndervoltage
+            expr: >-
+              max by (instance, nodename) (
+                max_over_time(node_hwmon_in_lcrit_alarm_volts{chip=~".*firmware_raspberrypi_hwmon"}[10m])
+                * on (instance) group_left (nodename)
+                max by (instance, nodename) (node_uname_info)
+              ) > 0
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.nodename }}'s supply dipped below the Pi's undervoltage line in the last 10 minutes: check or swap its power supply"
       # bricktop (amd64): its CPU reads as coretemp, not thermal_zone0, so the
       # Pi rules above miss it; its cooling is an AIO pump on the board's
       # NCT6798D (nct6775, fan5) and two fans on an NZXT hub (bricktop-hub,
