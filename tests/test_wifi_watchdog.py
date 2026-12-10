@@ -28,6 +28,10 @@ case "$*" in
     "-g GENERAL.STATE device show"*) echo "30 (disconnected)" ;;
     "-g GENERAL.CONNECTION device show"*) cat "$FAKE/active" 2>/dev/null ;;
     "-g NAME,TYPE,AUTOCONNECT connection show") cat "$FAKE/profiles" ;;
+    "radio wifi") cat "$FAKE/radio" 2>/dev/null || echo enabled ;;
+    "radio wifi on"|"radio wifi off")
+        echo "nmcli $*" >> "$FAKE/calls.log"
+        [ "$3" = on ] && echo enabled > "$FAKE/radio" || echo disabled > "$FAKE/radio" ;;
     "--wait 45 connection up "*)
         echo "nmcli up $5" >> "$FAKE/calls.log"
         grep -qx "$5" "$FAKE/up-fails" 2>/dev/null && exit 10
@@ -53,7 +57,8 @@ def script() -> str:
 
 
 def run(ping_results: list[int], checks: int, holders: tuple[str, ...] = ("brcmfmac_cyw",),
-        no_route: bool = False, active: str = "", up_fails: tuple[str, ...] = ()) -> tuple[list[str], str]:
+        no_route: bool = False, active: str = "", up_fails: tuple[str, ...] = (),
+        wired: bool = False, radio: str = "enabled") -> tuple[list[str], str]:
     """Run the script for `checks` checks; return the modprobe and nmcli calls and its log."""
     with tempfile.TemporaryDirectory() as tmp:
         fake = Path(tmp)
@@ -68,10 +73,13 @@ def run(ping_results: list[int], checks: int, holders: tuple[str, ...] = ("brcmf
             (fake / "active").write_text(active + "\n")
         if no_route:
             (fake / "no-route").touch()
+        (fake / "radio").write_text(radio + "\n")
+        if wired:
+            (fake / "wired-only").touch()
         for h in holders:
             (fake / "modules" / "brcmfmac" / "holders" / h).mkdir(parents=True)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", FAKE=str(fake),
-                   MODULES=str(fake / "modules"), CHECKS=str(checks))
+                   MODULES=str(fake / "modules"), CHECKS=str(checks), WIRED_MARK=str(fake / "wired-only"))
         result = subprocess.run(["bash", "-c", script()], capture_output=True, text=True, env=env, timeout=30)
         log_file = fake / "calls.log"
         calls = log_file.read_text().splitlines() if log_file.exists() else []
@@ -141,6 +149,9 @@ class WatchdogScriptTest(unittest.TestCase):
 
 
 class WatchdogManifestTest(unittest.TestCase):
+    def test_the_wired_mark_is_on_the_host(self):
+        self.assertIn("WIRED_MARK=${WIRED_MARK:-/etc/brick/wired-only}", script())
+
     def test_runs_on_every_pi_and_stays_on_a_notready_one(self):
         spec = daemonset()["spec"]["template"]["spec"]
         self.assertEqual(spec["tolerations"], [{"operator": "Exists"}])
@@ -162,6 +173,34 @@ class WatchdogManifestTest(unittest.TestCase):
     def test_argo_cd_deploys_it(self):
         app = yaml.safe_load((ROOT / "argocd" / "apps" / "cluster-manifests.yaml").read_text())
         self.assertIn("node-health/*.yaml", app["spec"]["source"]["directory"]["include"])
+
+
+class WiredTest(unittest.TestCase):
+    """On the cable: Wi-Fi is the fallback, not the thing to heal."""
+
+    def test_three_minutes_without_the_cable_turn_wifi_on_and_connect(self):
+        calls, log = run([1] * 12, checks=12, wired=True, radio="disabled")
+        self.assertEqual(calls[0], "nmcli radio wifi on")
+        self.assertIn("nmcli up other", calls)
+        self.assertFalse([c for c in calls if c.startswith("modprobe")])
+        self.assertIn("falling back to Wi-Fi", log)
+
+    def test_less_than_that_changes_nothing(self):
+        calls, _ = run([1] * 11, checks=11, wired=True, radio="disabled")
+        self.assertEqual(calls, [])
+
+    def test_five_good_minutes_turn_wifi_off_again(self):
+        calls, log = run([0] * 20, checks=20, wired=True, radio="enabled")
+        self.assertEqual(calls, ["nmcli radio wifi off"])
+        self.assertIn("back on the cable", log)
+
+    def test_a_good_cable_with_wifi_off_is_left_alone(self):
+        calls, _ = run([0] * 30, checks=30, wired=True, radio="disabled")
+        self.assertEqual(calls, [])
+
+    def test_one_failure_resets_the_good_streak(self):
+        calls, _ = run([0] * 19 + [1] + [0] * 19, checks=39, wired=True, radio="enabled")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
