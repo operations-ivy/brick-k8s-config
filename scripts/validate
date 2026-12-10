@@ -44,7 +44,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 # Not Kubernetes manifests: Helm values, the validate config, BuildKit config,
-# the timeline's curated history, and k3s's registries.yaml (host config).
+# the timeline's curated history, k3s's registries.yaml (host config), and
+# anything under .github/ (the CI workflows).
 NOT_MANIFESTS = {"validate.yaml", "timeline-history.yaml", "registries.yaml"}
 
 
@@ -63,7 +64,7 @@ def yaml_files() -> list[Path]:
 def manifests(config: dict) -> list[Path]:
     values = {ROOT / r["values"] for r in config["releases"]}
     return [p for p in yaml_files() if p not in values and p.name not in NOT_MANIFESTS
-            and not p.name.endswith("-values.yaml")]
+            and not p.name.endswith("-values.yaml") and p.relative_to(ROOT).parts[0] != ".github"]
 
 
 def check_parse(files: list[Path], mans: list[Path]) -> list[str]:
