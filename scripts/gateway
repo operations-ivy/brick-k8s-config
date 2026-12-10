@@ -40,6 +40,7 @@ import ipaddress
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 
 USER = "zaphod"
 WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
@@ -48,6 +49,9 @@ RULES = "/etc/brick-gateway.nft"
 SYSCTL = "/etc/sysctl.d/90-brick-gateway.conf"
 UNIT = "/etc/systemd/system/brick-gateway.service"
 NFT = "/usr/sbin/nft"
+SYSCTL_TEXT = "# brick-k8s-config scripts/gateway: route the wired segment\nnet.ipv4.ip_forward = 1\n"
+
+Say = Callable[[str], None]
 
 
 class Step(Exception):
@@ -86,21 +90,16 @@ WantedBy=multi-user.target
 """
 
 
-SYSCTL_TEXT = "# brick-k8s-config scripts/gateway: route the wired segment\nnet.ipv4.ip_forward = 1\n"
-
 
 def uplink(routes: str) -> str | None:
     """The default route's device, from `ip -o -4 route show default`
     (the lowest metric when there are several)."""
-    best: tuple[int, str] | None = None
-    for line in routes.splitlines():
-        words = line.split()
-        if "dev" not in words:
-            continue
-        device = words[words.index("dev") + 1]
+    def route(words: list[str]) -> tuple[int, str]:
         metric = int(words[words.index("metric") + 1]) if "metric" in words else 0
-        if best is None or metric < best[0]:
-            best = (metric, device)
+        return metric, words[words.index("dev") + 1]
+
+    routes_ = (route(words) for line in routes.splitlines() if "dev" in (words := line.split()))
+    best = min(routes_, default=None)
     return best[1] if best else None
 
 
@@ -108,36 +107,35 @@ def wired_device(addresses: str, subnet: ipaddress.IPv4Network = WIRED_SUBNET) -
     """The device with an address on the subnet, from `ip -o -4 addr show`."""
     for line in addresses.splitlines():
         words = line.split()
-        if len(words) >= 4 and words[2] == "inet":
-            if ipaddress.ip_interface(words[3]).ip in subnet:
-                return words[1]
+        if len(words) >= 4 and words[2] == "inet" and ipaddress.ip_interface(words[3]).ip in subnet:
+            return words[1]
     return None
 
 
-def run(cmd: list[str], input: str | None = None, check: bool = False) -> subprocess.CompletedProcess:
-    out = subprocess.run(cmd, input=input, capture_output=True, text=True)
+def run(cmd: list[str], stdin: str | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
+    out = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
     if check and out.returncode:
-        raise Step(f"{' '.join(cmd[-1:])[:80]}: {out.stderr.strip() or out.stdout.strip()}")
+        raise Step(f"{cmd[-1][:80]}: {out.stderr.strip() or out.stdout.strip()}")
     return out
 
 
-def ssh(host: str, command: str, input: str | None = None, check: bool = True) -> str:
+def ssh(host: str, command: str, stdin: str | None = None, check: bool = True) -> str:
     return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"{USER}@{host}", command],
-               input=input, check=check).stdout
+               stdin=stdin, check=check).stdout
 
 
-def put(host: str, path: str, text: str, dry: bool, say) -> bool:
+def put(host: str, path: str, text: str, dry: bool, say: Say) -> bool:
     """Write path on host if it differs; True when it changed (or would)."""
     if ssh(host, f"sudo cat {shlex.quote(path)} 2>/dev/null", check=False) == text:
         say(f"  {path}: up to date")
         return False
     say(f"  {path}: {'would write' if dry else 'writing'}")
     if not dry:
-        ssh(host, f"sudo tee {shlex.quote(path)} >/dev/null", input=text)
+        ssh(host, f"sudo tee {shlex.quote(path)} >/dev/null", stdin=text)
     return True
 
 
-def gateway(host: str, dry: bool, say) -> None:
+def gateway(host: str, dry: bool, say: Say) -> None:
     say("1. preflight")
     ssh(host, f"sudo -n true && test -x {NFT}")
     wired = wired_device(ssh(host, "ip -o -4 addr show"))
@@ -158,8 +156,8 @@ def gateway(host: str, dry: bool, say) -> None:
     if dry:
         return
     if changed:
-        ssh(host, f"sudo systemctl daemon-reload && sudo systemctl enable -q brick-gateway && "
-                  f"sudo systemctl restart brick-gateway")
+        ssh(host, "sudo systemctl daemon-reload && sudo systemctl enable -q brick-gateway && "
+                  "sudo systemctl restart brick-gateway")
     else:
         ssh(host, "sudo systemctl enable -q --now brick-gateway")
 
@@ -171,7 +169,7 @@ def gateway(host: str, dry: bool, say) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Make a host the wired segment's way out.")
     parser.add_argument("host")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

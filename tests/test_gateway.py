@@ -5,6 +5,7 @@ import importlib.util
 import ipaddress
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 loader = importlib.machinery.SourceFileLoader("gateway", str(SCRIPTS / "gateway"))
@@ -43,6 +44,21 @@ class HostTest(unittest.TestCase):
                      "3: wlo1    inet 192.168.1.165/24 brd 192.168.1.255 scope global dynamic wlo1\n")
         self.assertEqual(gateway.wired_device(addresses), "eno2")
         self.assertIsNone(gateway.wired_device(addresses.splitlines()[2]))
+
+
+class DryRunTest(unittest.TestCase):
+    def test_a_dry_run_writes_and_restarts_nothing(self):
+        answers = {"ip -o -4 addr show": "2: eno2    inet 10.77.0.23/24 scope global eno2\n",
+                   "ip -o -4 route show default": "default via 192.168.1.1 dev wlo1 metric 600\n"}
+        calls = []
+
+        def fake_ssh(host, command, stdin=None, check=True):
+            calls.append(command)
+            return answers.get(command, "")
+
+        with mock.patch.object(gateway, "ssh", fake_ssh):
+            gateway.gateway("bricktop", dry=True, say=lambda _: None)
+        self.assertFalse([c for c in calls if "tee" in c or "systemctl" in c or "sysctl -q" in c], calls)
 
 
 if __name__ == "__main__":
