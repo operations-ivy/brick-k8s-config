@@ -187,6 +187,23 @@ moving them, or they land there.
    give it its own node-exporter and a static scrape job (as brick9000 and
    brick1982 have, in kube-prometheus-stack's values) so it's still measured.
 
+## Storage
+
+Every PV comes from k3s's local-path provisioner: a folder under
+`/var/lib/rancher/k3s/storage` on the node the pod first ran on. Since
+2026-12-10 the class reclaims with **Retain** (`storage/local-path.yaml`,
+applied by Argo CD; the server has `local-storage.yaml.skip`, like CoreDNS):
+a deleted claim leaves its PV `Released` and its folder on disk, never
+deleted with it (Loki's logs went that way, homelab-context gotchas.md).
+
+- `BrickVolumeReleased` fires when a PV has been Released for a day.
+  Once nothing needs it, delete it by hand: `kubectl delete pv <pv>`, then
+  `sudo rm -rf` its folder on its node (`kubectl get pv <pv> -o
+  jsonpath='{.spec.local.path}{.spec.hostPath.path}'` names it).
+- `scripts/validate --cluster` flags any PV still on Delete.
+- A k3s upgrade no longer upgrades the provisioner: bump its image in
+  `storage/local-path.yaml` with k3s (its `local-storage.yaml` names it).
+
 ## Images between nodes (Spegel)
 
 The 2026-09-29 ISP outage showed a pod can't start without the internet when

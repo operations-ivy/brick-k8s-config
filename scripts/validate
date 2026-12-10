@@ -23,6 +23,7 @@ Static:
 - scripts/prune_images.py's NODES lists every one of the cluster's nodes
 - kube-vip is the only load balancer: every LoadBalancer is its class, and
   k3s's ServiceLB isn't running
+- every PV reclaims with Retain (README, "Storage")
 
 Exits 1 if anything fails. Needs PyYAML.
 """
@@ -296,6 +297,19 @@ def roleless_nodes(nodes: list[dict]) -> list[str]:
     return errors
 
 
+def reclaim_problems(pvs: list[dict]) -> list[str]:
+    """Every PV on Retain: Delete takes a claim's folder with it when the
+    claim goes (Loki's logs, 2026-12-10; README, "Storage")."""
+    return [f"pv {pv['metadata']['name']} ({claim_name(pv)}): reclaimPolicy "
+            f"{pv['spec'].get('persistentVolumeReclaimPolicy')}, not Retain (README, \"Storage\")"
+            for pv in pvs if pv["spec"].get("persistentVolumeReclaimPolicy") != "Retain"]
+
+
+def claim_name(pv: dict) -> str:
+    ref = pv["spec"].get("claimRef") or {}
+    return f"{ref['namespace']}/{ref['name']}" if ref else "no claim"
+
+
 def check_health() -> list[str]:
     errors = []
     def kget(*args):
@@ -312,6 +326,7 @@ def check_health() -> list[str]:
     live = {n["metadata"]["name"] for n in nodes}
     errors += node_list_drift(prune_nodes(), live)
     errors += roleless_nodes(nodes)
+    errors += reclaim_problems(kget("pv"))
     running = kget("pods", "-A", "--field-selector=status.phase=Running")
     errors += load_balancer_problems(kget("services", "-A"), running)
     for p in running:

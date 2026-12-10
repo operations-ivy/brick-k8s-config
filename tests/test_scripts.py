@@ -187,6 +187,17 @@ class ValidateTests(unittest.TestCase):
         (msg,) = validate.roleless_nodes([{"metadata": {"name": "x"}}])
         self.assertTrue(msg.startswith("node x has no role"), msg)
 
+    def test_reclaim_problems(self):
+        def pv(name, policy, claim=None):
+            spec = {"persistentVolumeReclaimPolicy": policy}
+            if claim:
+                spec["claimRef"] = {"namespace": "monitoring", "name": claim}
+            return {"metadata": {"name": name}, "spec": spec}
+        self.assertEqual(validate.reclaim_problems([pv("a", "Retain", "loki")]), [])
+        self.assertEqual(validate.reclaim_problems([pv("b", "Delete", "loki"), pv("c", "Delete")]), [
+            'pv b (monitoring/loki): reclaimPolicy Delete, not Retain (README, "Storage")',
+            'pv c (no claim): reclaimPolicy Delete, not Retain (README, "Storage")'])
+
     def test_node_list_drift(self):
         self.assertEqual(validate.node_list_drift(["a", "b"], {"b", "a"}), [])
         self.assertEqual(validate.node_list_drift(["a", "z"], {"a", "b"}),
