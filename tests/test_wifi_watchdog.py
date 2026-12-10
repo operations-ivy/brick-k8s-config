@@ -149,6 +149,9 @@ class WatchdogScriptTest(unittest.TestCase):
 
 
 class WatchdogManifestTest(unittest.TestCase):
+    def test_the_wired_mark_is_on_the_host(self):
+        self.assertIn("WIRED_MARK=${WIRED_MARK:-/etc/brick/wired-only}", script())
+
     def test_runs_on_every_pi_and_stays_on_a_notready_one(self):
         spec = daemonset()["spec"]["template"]["spec"]
         self.assertEqual(spec["tolerations"], [{"operator": "Exists"}])
@@ -170,7 +173,6 @@ class WatchdogManifestTest(unittest.TestCase):
     def test_argo_cd_deploys_it(self):
         app = yaml.safe_load((ROOT / "argocd" / "apps" / "cluster-manifests.yaml").read_text())
         self.assertIn("node-health/*.yaml", app["spec"]["source"]["directory"]["include"])
-
 
 
 class WiredTest(unittest.TestCase):
@@ -196,14 +198,9 @@ class WiredTest(unittest.TestCase):
         calls, _ = run([0] * 30, checks=30, wired=True, radio="disabled")
         self.assertEqual(calls, [])
 
-    def test_a_failure_restarts_the_count_back(self):
+    def test_one_failure_resets_the_good_streak(self):
         calls, _ = run([0] * 19 + [1] + [0] * 19, checks=39, wired=True, radio="enabled")
         self.assertEqual(calls, [])
-
-
-class ManifestWiredTest(unittest.TestCase):
-    def test_the_mark_is_on_the_host(self):
-        self.assertIn("WIRED_MARK=${WIRED_MARK:-/etc/brick/wired-only}", script())
 
 
 if __name__ == "__main__":
