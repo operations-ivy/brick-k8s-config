@@ -1,5 +1,5 @@
 # The kube-prometheus-stack Helm release: chart pinned here, values from git
-# (monitoring/kube-prometheus-stack/kube-prometheus-stack-values.yaml). Bump the chart here and in validate.yaml together.
+# (monitoring/kube-prometheus-stack/kube-prometheus-stack-values.yaml). The chart's one pin: Renovate bumps it here (renovate/), validate reads it.
 #
 # Automated (#42): a merge to main is a deploy, a hand-made change is put
 # back, and an object deleted from git is deleted here.

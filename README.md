@@ -204,6 +204,18 @@ deleted with it (Loki's logs went that way, homelab-context gotchas.md).
 - A k3s upgrade no longer upgrades the provisioner: bump its image in
   `storage/local-path.yaml` with k3s (its `local-storage.yaml` names it).
 
+## Dependency updates (Renovate)
+
+`renovate/renovate.yaml`: Renovate, self-hosted, a CronJob on bricktop every
+Saturday at 06:00 ET, opens update PRs in every homelab repo it lists, from
+one global config (no `renovate.json` in the repos, no onboarding PRs). Per
+repo: one PR for the minor and patch updates together, one per Argo CD chart,
+one per major; at most 5 open. Nothing automerges: each PR's `tests` check
+says whether it's green, and the user merges. Not bumped: our own
+`whitepatrick/*` images, the images that follow k3s, and Python's minor
+version. Its token is the `renovate-token` SealedSecret (brick-k8s-secrets
+`renovate/`). Run it now: `kubectl -n renovate create job --from=cronjob/renovate renovate-now`.
+
 ## Images between nodes (Spegel)
 
 The 2026-09-29 ISP outage showed a pod can't start without the internet when
@@ -760,8 +772,8 @@ KeePass). `argocd/`:
   ApplicationSets, no notifications (alerts come from Prometheus).
 - `root.yaml`: the app of apps. It keeps `argocd/apps/` on `main` in sync,
   one `Application` per workload there.
-- `apps/argocd.yaml`: Argo CD managing its own install (chart pinned there
-  and in `validate.yaml`).
+- `apps/argocd.yaml`: Argo CD managing its own install (its chart pinned
+  there, like every app's).
 - `theme/`: the UI's Retro CRT stylesheet (homelab-context `docs/theme.md`),
   the ConfigMap `argocd-styles-cm` that argocd-server serves as `ui.cssurl`.
   `scripts/argocd-theme` writes it from the UI bundle: every rule that sets a
@@ -826,9 +838,10 @@ scripts/validate --cluster   # also read-only checks against the live cluster
 python3 -m unittest discover -s tests -v   # unit tests for scripts/
 ```
 
-`validate.yaml` lists each Helm release at the chart version running on the
-cluster, with its values file. `scripts/validate` renders each one with
-`helm template`, and flags any values key the chart (with its sub-charts)
+`validate.yaml` lists each Helm release with its values file; the chart and
+its version come from the release's Argo CD Application, the one place it's
+pinned (Renovate bumps it there; `helm pull --repo`, so no `helm repo add`).
+`scripts/validate` renders each one with `helm template`, and flags any values key the chart (with its sub-charts)
 doesn't have: Helm ignores those silently, so a typo, or a key a chart version
 dropped, is a no-op nobody notices. It found six on 2026-10-10, all proven
 no-ops by rendering with and without them, and removed. Blocks the chart

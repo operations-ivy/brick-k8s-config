@@ -1,5 +1,5 @@
 # Argo CD manages its own install: the chart pinned here, the values from
-# git. Bump the chart here and in validate.yaml together.
+# git. The chart's one pin: Renovate bumps it here (renovate/), validate reads it.
 #
 # Automated (#42): Argo CD upgrades itself from main.
 apiVersion: argoproj.io/v1alpha1

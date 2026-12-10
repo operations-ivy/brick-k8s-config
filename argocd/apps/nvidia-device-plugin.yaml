@@ -1,6 +1,6 @@
 # The nvidia-device-plugin Helm release (#136): chart pinned here, values from
-# git (nvidia/nvidia-device-plugin-values.yaml). Bump the chart here and in
-# validate.yaml together. Its namespace comes from cluster-manifests.
+# git (nvidia/nvidia-device-plugin-values.yaml). The chart's one pin:
+# Renovate bumps it here (renovate/), validate reads it. Its namespace comes from cluster-manifests.
 #
 # Automated (#42): a merge to main is a deploy, a hand-made change is put
 # back, and an object deleted from git is deleted here.
