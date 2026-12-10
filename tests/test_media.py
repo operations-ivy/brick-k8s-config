@@ -309,29 +309,31 @@ class ReplicaTest(unittest.TestCase):
 class DriveGuardTest(unittest.TestCase):
     """docs/stability.md workstream 2: nothing runs on, or writes to, a missing /extra."""
 
-    def run_replica(self, rsync_body: str) -> subprocess.CompletedProcess:
+    def run_replica(self, rsync_body: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """The replica's command with a fake rsync: its result, and each rsync call."""
         cron = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-replica.yaml")}[("CronJob", "extra-replica")]
         [container] = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp)
-            (tools / "rsync").write_text("#!/bin/sh\necho \"rsync $*\" >> " + f"{tmp}/calls\n" + rsync_body)
-            (tools / "rsync").chmod(0o755)
+            rsync, calls = tools / "rsync", tools / "calls"
+            calls.touch()
+            rsync.write_text(f'#!/bin/sh\necho "rsync $*" >> {calls}\n{rsync_body}')
+            rsync.chmod(0o755)
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
             result = subprocess.run([*container["command"], *container["args"]], capture_output=True, text=True, env=env)
-            result.calls = (tools / "calls").read_text().splitlines()
-            return result
+            return result, calls.read_text().splitlines()
 
     def test_the_replica_copies_nothing_without_the_drive_marker(self):
-        result = self.run_replica('case "$*" in *.brick-mounted*) exit 23 ;; esac\n')
+        result, calls = self.run_replica('case "$*" in *.brick-mounted*) exit 23 ;; esac\n')
         self.assertEqual(result.returncode, 1)
         self.assertIn("isn't mounted", result.stderr)
-        self.assertEqual(len(result.calls), 1)  # the marker check only, no copy
+        self.assertEqual(len(calls), 1)  # the marker check only, no copy
 
     def test_the_replica_copies_with_the_drive_marker(self):
-        result = self.run_replica("exit 0\n")
+        result, calls = self.run_replica("exit 0\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(result.calls), 2)
-        self.assertIn("rsync://extra-rsync:8730/extra/", result.calls[1])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("rsync://extra-rsync:8730/extra/", calls[1])
 
     def test_convert_stops_without_the_drive_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
