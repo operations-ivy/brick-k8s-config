@@ -80,7 +80,7 @@ class PruneTests(unittest.TestCase):
               mock.patch.object(prune, "node_images", side_effect=nodes),
               mock.patch.object(prune, "node_rmi", return_value=rmi_error) as node_rmi,
               mock.patch.object(prune, "local_images", return_value={}),
-              mock.patch.object(prune, "parked_nodes", return_value=set(parked)),
+              mock.patch.object(prune, "skipped_nodes", return_value=dict.fromkeys(parked, "cordoned and NotReady")),
               redirect_stdout(out)):
             code = prune.main()
         return code, out.getvalue(), hub_request, node_rmi
@@ -127,11 +127,11 @@ class PruneTests(unittest.TestCase):
         out = io.StringIO()
         with (mock.patch.object(prune, "old_dev_tags", return_value=set()),
               mock.patch.object(prune, "node_images", return_value={}) as node_images,
-              mock.patch.object(prune, "parked_nodes", return_value={parked}),
+              mock.patch.object(prune, "skipped_nodes", return_value={parked: "not in the cluster"}),
               redirect_stdout(out)):
             self.assertEqual(prune.prune_dev(apply=False), 0)
         self.assertNotIn(mock.call(parked), node_images.call_args_list)
-        self.assertIn(f"{parked} skipped", out.getvalue())
+        self.assertIn(f"{parked} skipped: not in the cluster", out.getvalue())
 
     def test_parked_means_cordoned_and_not_ready(self):
         def node(unschedulable, ready):
@@ -142,13 +142,26 @@ class PruneTests(unittest.TestCase):
         self.assertFalse(prune.parked(node(False, "Unknown")))  # down by accident: a real failure
         self.assertFalse(prune.parked({"metadata": {}}))
 
-    def test_parked_nodes_without_the_cluster_is_none(self):
+    def test_skipped_nodes_without_the_cluster_is_empty(self):
         with mock.patch.object(prune, "run", side_effect=FileNotFoundError):
-            self.assertEqual(prune.parked_nodes(), set())
+            self.assertEqual(prune.skipped_nodes(), {})
         with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=1, stdout="")):
-            self.assertEqual(prune.parked_nodes(), set())
+            self.assertEqual(prune.skipped_nodes(), {})
         with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=0, stdout="not json")):
-            self.assertEqual(prune.parked_nodes(), set())
+            self.assertEqual(prune.skipped_nodes(), {})
+        with mock.patch.object(prune, "run", return_value=mock.Mock(returncode=0, stdout='{"items": []}')):
+            self.assertEqual(prune.skipped_nodes(), {})  # an empty answer skips nothing
+
+    def test_skipped_nodes_parked_and_absent(self):
+        def node(name, cordoned, ready):
+            return {"metadata": {"name": name}, "spec": {"unschedulable": cordoned},
+                    "status": {"conditions": [{"type": "Ready", "status": ready}]}}
+        first, second, *rest = prune.NODES
+        items = [node(first, True, "Unknown"), *(node(n, False, "True") for n in rest)]
+        answer = mock.Mock(returncode=0, stdout=json.dumps({"items": items}))
+        with mock.patch.object(prune, "run", return_value=answer):
+            self.assertEqual(prune.skipped_nodes(),
+                             {first: "cordoned and NotReady", second: "not in the cluster"})
 
 
 class ValidateTests(unittest.TestCase):
@@ -177,7 +190,8 @@ class ValidateTests(unittest.TestCase):
     def test_node_list_drift(self):
         self.assertEqual(validate.node_list_drift(["a", "b"], {"b", "a"}), [])
         self.assertEqual(validate.node_list_drift(["a", "z"], {"a", "b"}),
-                         ["scripts/prune_images.py NODES: missing b, not in the cluster z"])
+                         ["scripts/prune_images.py NODES: missing b"])
+        self.assertEqual(validate.node_list_drift(["a", "z"], {"a"}), [])  # z out for repair: skipped
 
     def test_kube_vip_address_also_in_external_ips(self):
         def svc(ips, external, cls=validate.KUBE_VIP_CLASS):

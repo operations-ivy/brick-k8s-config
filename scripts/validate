@@ -20,7 +20,7 @@ Static:
   doesn't manage (validate.yaml's `unmanaged`)
 - health: every Deployment available, every PodDisruptionBudget allowing a
   disruption, and no pod but DaemonSets' on a control-plane node
-- scripts/prune_images.py's NODES lists exactly the cluster's nodes
+- scripts/prune_images.py's NODES lists every one of the cluster's nodes
 - kube-vip is the only load balancer: every LoadBalancer is its class, and
   k3s's ServiceLB isn't running
 
@@ -270,13 +270,12 @@ def load_balancer_problems(services: list[dict], pods: list[dict]) -> list[str]:
 
 
 def node_list_drift(listed: list[str], live: set[str]) -> list[str]:
-    """prune_images.py keeps its own node list (it SSHes to each): flag it going stale."""
-    missing, extra = sorted(live - set(listed)), sorted(set(listed) - live)
-    if not (missing or extra):
-        return []
-    parts = ([f"missing {', '.join(missing)}"] if missing else []) + \
-            ([f"not in the cluster {', '.join(extra)}"] if extra else [])
-    return [f"scripts/prune_images.py NODES: {', '.join(parts)}"]
+    """prune_images.py keeps its own node list (it SSHes to each): flag a node
+    it would never prune. A listed node the cluster doesn't have is fine: it's
+    out for repair (its Node object deleted) and prune_images.py skips it, saying
+    so in every run's log."""
+    missing = sorted(live - set(listed))
+    return [f"scripts/prune_images.py NODES: missing {', '.join(missing)}"] if missing else []
 
 
 def prune_nodes() -> list[str]:
