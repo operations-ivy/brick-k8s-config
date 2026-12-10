@@ -42,6 +42,15 @@ class SetTest(unittest.TestCase):
         self.assertEqual(args["ipv4.never-default"], "yes")
         self.assertEqual(args["ipv4.gateway"], "")
 
+    def test_only_wlan0s_radio_is_switched(self):
+        # Never nmcli radio wifi off: it blocks brick666's monitor dongle too.
+        for on, value in ((False, "1"), (True, "0")):
+            cmd = wo.radio_cmd(on)
+            self.assertNotIn("radio wifi off", cmd)
+            self.assertIn(f"echo {value} > $f", cmd)
+            self.assertIn("/sys/class/net/wlan0/phy80211/rfkill*/soft", cmd)
+            self.assertLess(cmd.index("nmcli radio wifi on"), cmd.index("echo"))  # the old way undone first
+
     def test_the_gateway_keeps_its_wifi(self):
         with self.assertRaises(wo.Step):
             wo.move(wo.GATEWAY_HOST, dry=True, say=lambda _: None)
