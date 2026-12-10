@@ -1,6 +1,10 @@
-# kube-vip: holds 192.168.1.221, the front door's address, on one worker at a
-# time and moves it if that worker goes away (leader election on a Lease,
-# then gratuitous ARP on wlan0). 192.168.1.221 was brick9000's: the router's
+# kube-vip: holds 192.168.1.221, the front door's address (and Samba's .225),
+# on bricktop (leader election on a Lease, then gratuitous ARP on wlo1).
+# bricktop only, since 2026-12-10: it's the wired segment's gateway
+# (scripts/gateway), the one node that stays on the LAN once the others
+# route through it and turn their Wi-Fi off (homelab-context network.md).
+# Requests arrive on its Wi-Fi and cross the cable to the pods. If bricktop
+# is down, so are these addresses; the pods keep running. 192.168.1.221 was brick9000's: the router's
 # DNS host table and the public *.brick record both point every
 # *.brick.nozdormu.cloud name at it, so taking the address over moved the
 # front door without touching either (2026-10-17, brick9000's hardware died).
@@ -72,15 +76,18 @@ spec:
     spec:
       serviceAccountName: kube-vip
       hostNetwork: true
-      # Workers only: the address carries every *.brick request, and the control
-      # plane's SD card carries the API server (cluster.md, Placement).
+      # bricktop only (above); it's amd64 and tainted, and kube-vip's image is
+      # multi-arch.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
-                  - key: node-role.kubernetes.io/control-plane
-                    operator: DoesNotExist
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [bricktop]
+      tolerations:
+        - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       containers:
         - name: kube-vip
           image: ghcr.io/kube-vip/kube-vip:v1.2.4
@@ -89,7 +96,7 @@ spec:
             - name: vip_arp
               value: "true"
             - name: vip_interface
-              value: wlan0
+              value: wlo1  # bricktop's Intel Wi-Fi
             - name: port
               value: "6443"
             - name: cp_enable
