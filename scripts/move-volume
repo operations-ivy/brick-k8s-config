@@ -66,10 +66,10 @@ class App:
     argo: str | None  # its Argo CD Application
 
 
-def run(cmd: list[str], stdin: str | None = None, check: bool = True) -> str:
+def run(cmd: list[str], stdin: str | None = None) -> str:
     out = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
-    if check and out.returncode:
-        raise Step(f"{' '.join(cmd)[:120]}: {out.stderr.strip() or out.stdout.strip()}")
+    if out.returncode:
+        raise Step(f"{shlex.join(cmd)[:120]}: {out.stderr.strip() or out.stdout.strip()}")
     return out.stdout
 
 
@@ -81,8 +81,12 @@ def kjson(*args: str) -> dict:
     return json.loads(kubectl(*args, "-o", "json"))
 
 
+def ssh_cmd(host: str, command: str) -> list[str]:
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"{USER}@{host}", command]
+
+
 def ssh(host: str, command: str) -> str:
-    return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"{USER}@{host}", command])
+    return run(ssh_cmd(host, command))
 
 
 # Pure parts (tests/test_move_volume.py).
@@ -162,9 +166,10 @@ def owner_app(namespace: str, pod: dict) -> App:
         rs = kjson("-n", namespace, "get", "replicaset", ref["name"])
         ref = rs["metadata"]["ownerReferences"][0]
     obj = kjson("-n", namespace, "get", ref["kind"].lower(), ref["name"])
-    if ref["kind"] == "StatefulSet" and (up := obj["metadata"].get("ownerReferences")) and up[0]["kind"] == PROMETHEUS:
-        obj = kjson("-n", namespace, "get", "prometheus", up[0]["name"])
-        return App(PROMETHEUS, up[0]["name"], obj["spec"].get("replicas", 1), argo_app(obj))
+    owners = obj["metadata"].get("ownerReferences", [])
+    if ref["kind"] == "StatefulSet" and owners and owners[0]["kind"] == PROMETHEUS:
+        obj = kjson("-n", namespace, "get", "prometheus", owners[0]["name"])
+        return App(PROMETHEUS, owners[0]["name"], obj["spec"].get("replicas", 1), argo_app(obj))
     if ref["kind"] not in ("Deployment", "StatefulSet"):
         raise Step(f"don't know how to stop a {ref['kind']}")
     return App(ref["kind"], ref["name"], obj["spec"].get("replicas", 1), argo_app(obj))
@@ -189,6 +194,28 @@ def wait(what: str, done: Callable[[], bool], seconds: int = 600) -> None:
         if time.monotonic() > deadline:
             raise Step(f"gave up waiting for {what} after {seconds}s")
         time.sleep(5)
+
+
+def pod_ready(pod: dict, node: str) -> bool:
+    """Running on node with every container ready (none reported yet: not ready)."""
+    statuses = pod["status"].get("containerStatuses")
+    return pod["spec"].get("nodeName") == node and bool(statuses) and all(c.get("ready") for c in statuses)
+
+
+def copy_tree(source: str, node: str, path: str) -> None:
+    """tar the folder from source into the same path on node, through here."""
+    dest = shlex.quote(path)
+    with subprocess.Popen(ssh_cmd(source, f"sudo tar -C {dest} -cf - ."),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as sender:
+        receiver = subprocess.run(ssh_cmd(node, f"sudo mkdir -p {dest} && sudo tar -C {dest} -xpf -"),
+                                  stdin=sender.stdout, capture_output=True, text=True)
+        sender.stdout.close()
+        sent = sender.wait()
+        errors = sender.stderr.read().decode().strip()
+    if sent or receiver.returncode:
+        raise Step(f"copy failed: {errors} {receiver.stderr.strip()}".strip())
+    mode = ssh(source, f"sudo stat -c %a {dest}").strip()
+    ssh(node, f"sudo chmod {mode} {dest}")
 
 
 def tree(host: str, path: str) -> tuple[int, int]:
@@ -241,19 +268,12 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
         say("4. copied")
         dest = shlex.quote(path)
         ssh(node, f"sudo test ! -e {dest} || sudo test -z \"$(sudo ls -A {dest})\"")  # never over data
-        sender = subprocess.Popen(["ssh", "-o", "BatchMode=yes", f"{USER}@{source}",
-                                   f"sudo tar -C {dest} -cf - ."], stdout=subprocess.PIPE)
-        receiver = subprocess.run(["ssh", "-o", "BatchMode=yes", f"{USER}@{node}",
-                                   f"sudo mkdir -p {dest} && sudo tar -C {dest} -xpf -"],
-                                  stdin=sender.stdout, capture_output=True, text=True)
-        sender.stdout.close()
-        if sender.wait() or receiver.returncode:
-            raise Step(f"copy failed: {receiver.stderr.strip()}")
-        mode = ssh(source, f"sudo stat -c %a {dest}").strip()
-        ssh(node, f"sudo chmod {mode} {dest}")
-        if (got := tree(node, path)) != (files, size):
-            raise Step(f"copy differs: {got} on {node}, {(files, size)} on {source}")
-        say(f"  {files} files, {size} bytes, the same on both")
+        copy_tree(source, node, path)
+        # against the source as it is now, stopped: the preflight's count was
+        # taken while the app still wrote (Tempo added 2 files in between)
+        if (got := tree(node, path)) != (want := tree(source, path)):
+            raise Step(f"copy differs: {got} on {node}, {want} on {source}")
+        say(f"  {got[0]} files, {got[1]} bytes, the same on both")
 
         say("5. rebound")
         backup.mkdir(parents=True, exist_ok=True)
@@ -277,23 +297,27 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
 
         def ready() -> bool:
             pods = users(namespace, claim)
-            return bool(pods) and all(p["spec"].get("nodeName") == node and
-                                      all(c.get("ready") for c in p["status"].get("containerStatuses", [{}]))
-                                      for p in pods)
+            return bool(pods) and all(pod_ready(p, node) for p in pods)
         wait(f"{app.name} Ready on {node}", ready)
         say(f"  {app.name} Ready on {node}")
     except Step:
         if stopped and not rebound:
-            say(f"  failed before the rebind: {app.name} started again on {source}")
-            scale(namespace, app, app.replicas)
+            try:
+                scale(namespace, app, app.replicas)
+                say(f"  failed before the rebind: {app.name} started again on {source}")
+            except Step as e:
+                say(f"  failed before the rebind, and {app.name} did NOT start again: scale it by hand ({e})")
         elif rebound:
             say(f"  failed after the old claim went: see the backups in {backup}")
         raise
     finally:
         say("7. Argo CD resumed")
-        for name in reversed(paused):
-            set_auto_sync(name, True)
-            say(f"  {name}")
+        for name in reversed(paused):  # every one is tried, whatever the others do
+            try:
+                set_auto_sync(name, True)
+                say(f"  {name}")
+            except Step as e:
+                say(f"  {name}: NOT resumed, turn its auto-sync back on by hand ({e})")
 
 
 def main() -> int:

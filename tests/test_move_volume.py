@@ -5,6 +5,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 loader = importlib.machinery.SourceFileLoader("move_volume", str(SCRIPTS / "move-volume"))
@@ -51,6 +52,7 @@ class MovedTest(unittest.TestCase):
         self.assertNotIn("uid", new["spec"]["claimRef"])
         self.assertEqual(new["metadata"]["annotations"], {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path"})
         self.assertEqual(mv.pv_node(PV), "brick2000")  # the original is left as it was
+        self.assertIsNone(mv.pv_node({"spec": {}}))
 
     def test_the_claim_binds_straight_to_its_volume(self):
         new = mv.moved_pvc(PVC)
@@ -74,6 +76,41 @@ class ReadTest(unittest.TestCase):
     def test_a_pv_without_a_path_is_refused(self):
         with self.assertRaises(mv.Step):
             mv.pv_path({"metadata": {"name": "x"}, "spec": {}})
+
+
+class OwnerTest(unittest.TestCase):
+    POD = {"metadata": {"name": "p", "ownerReferences": [{"kind": "ReplicaSet", "name": "rs"}]}}
+
+    def owner(self, objects: dict, pod: dict = POD):
+        with mock.patch.object(mv, "kjson", lambda *args: objects[args[-2:]]):
+            return mv.owner_app("ns", pod)
+
+    def test_a_deployment_through_its_replicaset(self):
+        app = self.owner({
+            ("replicaset", "rs"): {"metadata": {"ownerReferences": [{"kind": "Deployment", "name": "d"}]}},
+            ("deployment", "d"): {"metadata": {"annotations": {mv.TRACKING: "pg:apps/Deployment:ns/d"}},
+                                  "spec": {"replicas": 2}}})
+        self.assertEqual(app, mv.App("Deployment", "d", 2, "pg"))
+
+    def test_a_statefulset_run_by_a_prometheus_scales_the_prometheus(self):
+        pod = {"metadata": {"name": "p", "ownerReferences": [{"kind": "StatefulSet", "name": "s"}]}}
+        app = self.owner({
+            ("statefulset", "s"): {"metadata": {"ownerReferences": [{"kind": "Prometheus", "name": "k"}]}, "spec": {}},
+            ("prometheus", "k"): {"metadata": {"annotations": {mv.TRACKING: "kps:x"}}, "spec": {"replicas": 1}}}, pod)
+        self.assertEqual(app, mv.App("Prometheus", "k", 1, "kps"))
+
+    def test_anything_else_is_refused(self):
+        pod = {"metadata": {"name": "p", "ownerReferences": [{"kind": "DaemonSet", "name": "ds"}]}}
+        with self.assertRaises(mv.Step):
+            self.owner({("daemonset", "ds"): {"metadata": {}, "spec": {}}}, pod)
+
+
+class PodReadyTest(unittest.TestCase):
+    def test_ready_only_on_the_node_with_every_container_ready(self):
+        pod = {"spec": {"nodeName": "brick420"}, "status": {"containerStatuses": [{"ready": True}]}}
+        self.assertTrue(mv.pod_ready(pod, "brick420"))
+        self.assertFalse(mv.pod_ready(pod, "brick2000"))
+        self.assertFalse(mv.pod_ready({"spec": {"nodeName": "brick420"}, "status": {}}, "brick420"))
 
 
 if __name__ == "__main__":
