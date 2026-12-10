@@ -1,0 +1,141 @@
+# deps.brick.nozdormu.cloud's live half: every ten minutes, deps-feed reads the
+# cluster (nodes, workloads, pods, services, ingresses, volumes, Argo CD apps)
+# and Prometheus (each host's disks, each host's node-exporter), works out what
+# talks to what from the workloads' config, and writes it as cluster.json into
+# the ConfigMap deps-feed. Caddy serves it beside the page (deps-site.yaml).
+# That ConfigMap is the job's, not git's: Argo CD doesn't track it. If the API
+# can't be read, the last feed stays.
+#
+# It reads ConfigMaps cluster-wide (to find service names, addresses and
+# domains in config) but never Secrets, and writes only where a reference was
+# found, never a value (front-door/deps/feed.py). A stock Python image, pinned
+# by digest, the same as timeline-feed's. Health in the Pushgateway:
+# deps_feed_success, deps_feed_last_success_timestamp_seconds; a failed run
+# is BrickJobFailed.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deps-feed
+  namespace: front-door
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: deps-feed
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods, services, configmaps, persistentvolumeclaims, persistentvolumes]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes]
+    verbs: [list]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: deps-feed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: deps-feed
+subjects:
+  - kind: ServiceAccount
+    name: deps-feed
+    namespace: front-door
+---
+# Writing its own ConfigMap. RBAC can't limit create to a name, so create is
+# namespace-wide; update only names deps-feed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deps-feed
+  namespace: front-door
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [deps-feed]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deps-feed
+  namespace: front-door
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deps-feed
+subjects:
+  - kind: ServiceAccount
+    name: deps-feed
+    namespace: front-door
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: deps-feed
+  namespace: front-door
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: deps-feed
+        spec:
+          serviceAccountName: deps-feed
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: feed
+              image: docker.io/library/python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+              imagePullPolicy: IfNotPresent
+              command: [python3, -I, /opt/deps/feed.py]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - {name: script, mountPath: /opt/deps, readOnly: true}
+                - {name: site, mountPath: /opt/deps-site, readOnly: true}
+          volumes:
+            - name: script
+              configMap:
+                name: deps-feed-script
+            - name: site
+              configMap:
+                name: deps-site
+                items:
+                  - {key: topology.yaml, path: topology.yaml}

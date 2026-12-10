@@ -1,0 +1,514 @@
+# deps.brick.nozdormu.cloud's curated half: what the Kubernetes API can't see.
+# The page joins it with cluster.json (feed.py) by id:
+#
+# - a host by its id (a cluster node's id is its node name, and the page adds
+#   its live state);
+# - an internet service by its id;
+# - a workload as <namespace>/<name> (Deployment, StatefulSet, DaemonSet,
+#   CronJob, or a pod's other owner).
+#
+# feed.py reads three keys from here without a YAML parser, so each stays on
+# one line, after its item's `- id:` line: a host's `addresses: [...]` and
+# `names: [...]` (a workload naming one gets an edge to the host) and an
+# internet service's `domains: [...]` (the same, by domain).
+#
+# Keep it to facts (homelab-context docs/hosts.md, network.md): the page says
+# what it is, so a wrong line here is a wrong diagram.
+
+segments:
+  - id: internet
+    label: Internet
+  - id: lan
+    label: LAN 192.168.1.0/24 (Wi-Fi, the router's)
+  - id: wired
+    label: Wired 10.77.0.0/24 (GS308 switch, node to node)
+
+hosts:
+  - id: router
+    label: router
+    kind: router
+    segment: lan
+    addresses: [192.168.1.1]
+    role: DHCP and DNS for the LAN; a host-table entry per app name (no wildcards). A static route sends 10.77.0.0/24 via bricktop.
+    links:
+      - {to: internet, medium: uplink}
+  - id: switch
+    label: GS308
+    kind: switch
+    segment: wired
+    role: The wired segment, node to node. No router on it; bricktop routes it out.
+  - id: frontdoor
+    label: front door .221
+    kind: vip
+    segment: lan
+    addresses: [192.168.1.221]
+    role: kube-vip address of front-door/caddy, every *.brick.nozdormu.cloud name. Held by one worker at a time.
+    links:
+      - {to: bricktop, medium: vip, note: kube-vip on bricktop's wlo1 only}
+  - id: samba
+    label: samba .225
+    kind: vip
+    segment: lan
+    addresses: [192.168.1.225]
+    role: kube-vip address of media/media-samba (movies and games over SMB).
+    links:
+      - {to: bricktop, medium: vip, note: kube-vip on bricktop's wlo1 only}
+
+  # The cluster: live state from the feed, by node name.
+  - id: brickronomicon
+    label: brickronomicon
+    kind: node
+    segment: wired
+    addresses: [10.77.0.20, 192.168.1.235]
+    hardware: Pi 5 8GB, 32GB SD, active cooler
+    role: k3s server, the only control plane (since 2026-12-06), SQLite. Tainted NoSchedule.
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
+  - id: brick420
+    label: brick420
+    kind: node
+    segment: wired
+    addresses: [10.77.0.24, 192.168.1.183]
+    hardware: Pi 5 in a Pironman 5 MAX, NVMe boot and a data NVMe
+    role: k3s worker.
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
+  - id: brick2000
+    label: brick2000
+    kind: node
+    segment: wired
+    addresses: [10.77.0.21, 192.168.1.170]
+    hardware: Pi 5, NVMe root, a USB drive at /extra
+    role: k3s worker, storage node, /extra (the media and games drive). To be retired eventually, its volumes and /extra moved off first.
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
+  - id: brick666
+    label: brick666
+    kind: node
+    segment: wired
+    addresses: [10.77.0.22, 192.168.1.171]
+    hardware: Pi 5 8GB in a Pironman 5 MAX, NVMe boot and a data NVMe
+    role: k3s worker, storage node (no volumes yet), Bluetooth watch (an overwatch scanner and Wi-Fi watch).
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
+  - id: bricktop
+    label: bricktop
+    kind: node
+    segment: wired
+    addresses: [10.77.0.23, 192.168.1.165]
+    hardware: desktop, i9-9900K 8c/16t, 31 GiB, RTX 2060, 1TB NVMe and 2x2TB SATA SSD
+    role: k3s worker, amd64, tainted chuck.io/amd64. Heavy compute and the GPU. The wired segment's way out (forwarding and NAT to its Wi-Fi), and the only way in from the LAN.
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Intel Wi-Fi; routes 10.77.0.0/24 out}
+
+  # Off the cluster.
+  - id: brick9000
+    label: brick9000
+    kind: device
+    segment: lan
+    addresses: [192.168.1.224]
+    names: [brick9000]
+    hardware: Pi 4 8GB in a Picade case
+    role: The arcade and the status board (brick-status), and repo mirrors. Not a cluster node.
+    links:
+      - {to: router, medium: wifi}
+  - id: brick1982
+    label: brick1982
+    kind: device
+    segment: lan
+    addresses: [192.168.1.222]
+    names: [brick1982]
+    hardware: Pi 4 8GB, 7" touchscreen
+    role: The bedroom wall display (brick-panel; LCARS kept as a fallback). Not a cluster node.
+    links:
+      - {to: router, medium: wifi}
+  - id: brick69
+    label: brick69
+    kind: device
+    segment: lan
+    addresses: [192.168.1.208]
+    names: [brick69]
+    hardware: Pi 3B+
+    role: The wardriving Pi (Kismet). wigle-sync pulls its logs.
+    links:
+      - {to: router, medium: wifi}
+  - id: scootypuffsr
+    label: scootypuffsr
+    kind: device
+    segment: lan
+    addresses: [192.168.1.230]
+    names: [scootypuffsr]
+    hardware: Pi Zero 2 W, PiSugar 2, e-ink
+    role: The handheld wardriver, beside brick69 for now.
+    links:
+      - {to: router, medium: wifi}
+  - id: lidlesseye
+    label: lidlesseye
+    kind: device
+    segment: lan
+    addresses: [192.168.1.232]
+    names: [lidlesseye]
+    hardware: Pi Zero W, ov5647 camera
+    role: The rooftop camera (RTSP and HLS through MediaMTX).
+    links:
+      - {to: router, medium: wifi}
+  - id: presto
+    label: Presto
+    kind: device
+    segment: lan
+    addresses: [192.168.1.226]
+    hardware: Pimoroni Presto (RP2350, MicroPython), 4" touchscreen
+    role: The desk display.
+    links:
+      - {to: router, medium: wifi}
+  - id: ecobee
+    label: ecobee
+    kind: device
+    segment: lan
+    role: The thermostat. Home Assistant reaches it locally over HomeKit.
+    links:
+      - {to: router, medium: wifi}
+  - id: lamp-proxy
+    label: lamp-proxy
+    kind: device
+    segment: lan
+    role: ESPHome board that relays Home Assistant's commands to the Hue bulbs over Bluetooth LE.
+    links:
+      - {to: router, medium: wifi}
+  - id: cyd-panels
+    label: CYD panels
+    kind: device
+    segment: lan
+    role: ESPHome touch panels (cyd-panel, cyd-panel-35) on Home Assistant's API.
+    links:
+      - {to: router, medium: wifi}
+  - id: handhelds
+    label: handhelds
+    kind: client
+    segment: lan
+    role: Retroid Pocket 2+ and RG476H; saves through games.brick, picks through the laptop (adb).
+    links:
+      - {to: router, medium: wifi}
+  - id: laptop
+    label: laptop
+    kind: client
+    segment: lan
+    role: "Where the work happens: kubectl at 10.77.0.20 through bricktop, the repos."
+    links:
+      - {to: router, medium: wifi}
+  - id: phones
+    label: phones
+    kind: client
+    segment: lan
+    role: Every *.brick.nozdormu.cloud page, on the home Wi-Fi only.
+    links:
+      - {to: router, medium: wifi}
+
+externals:
+  - id: github
+    label: GitHub
+    domains: [github.com, api.github.com, githubusercontent.com]
+    role: The repos (operations-ivy), pull requests and Actions; Argo CD reads them, Renovate and the timeline call its API.
+  - id: dockerhub
+    label: Docker Hub
+    domains: [docker.io, hub.docker.com]
+    role: The whitepatrick/* images and most others.
+  - id: quay
+    label: quay.io
+    domains: [quay.io]
+    role: Prometheus's and Strimzi's images.
+  - id: ghcr
+    label: ghcr.io
+    domains: [ghcr.io]
+    role: Home Assistant's image, among others.
+  - id: porkbun
+    label: Porkbun
+    domains: [porkbun.com]
+    role: DNS for nozdormu.cloud; the DNS-01 challenge for the wildcard certificate.
+  - id: letsencrypt
+    label: "Let's Encrypt"
+    domains: [letsencrypt.org]
+    role: The *.brick.nozdormu.cloud certificate.
+  - id: wigle
+    label: WiGLE
+    domains: [wigle.net]
+    role: Where the wardriving logs go.
+  - id: ntfy
+    label: ntfy.sh
+    domains: [ntfy.sh]
+    role: Phone pages from brick-status. Paused since 2026-10-26.
+  - id: chucknorris
+    label: api.chucknorris.io
+    domains: [api.chucknorris.io]
+    role: Where the joke importer gets its jokes.
+  - id: nws
+    label: weather.gov
+    domains: [api.weather.gov]
+    role: Outside temperature and humidity for Home Assistant; the panel's first weather source.
+  - id: openmeteo
+    label: Open-Meteo
+    domains: [open-meteo.com]
+    role: Weather for the Presto and the panel's fallback.
+  - id: metno
+    label: met.no
+    domains: [api.met.no]
+    role: The panel's last weather fallback.
+  - id: adsb
+    label: adsb.lol
+    domains: [adsb.lol]
+    role: Planes overhead, for the panel's RADAR screen.
+  - id: google-calendar
+    label: Google Calendar
+    domains: [googleapis.com]
+    role: Calendars in Home Assistant (set up in its UI).
+  - id: game-sources
+    label: game sources
+    domains: [archive.org, wikidata.org, strategywiki.org, api.igdb.com]
+    role: Manuals (archive.org), GameFAQs links (Wikidata), guides (StrategyWiki), ratings (IGDB) for the games catalog.
+  - id: helm-repos
+    label: Helm repos
+    role: Charts for Argo CD (grafana, prometheus-community, argo, jenkins, open-telemetry, Strimzi, Bitnami).
+  - id: github-actions
+    label: GitHub Actions
+    role: The `tests` check on every pull request, required to merge.
+
+# Names the front door answers that no ingress lists: Caddy serves them itself
+# or passes them off the cluster (front-door/caddy.yaml's Caddyfile).
+caddy_routes:
+  - {host: brick.nozdormu.cloud, to: front-door/caddy, via: static, note: the catalog}
+  - {host: timeline.brick.nozdormu.cloud, to: front-door/caddy, via: static, note: the timeline}
+  - {host: deps.brick.nozdormu.cloud, to: front-door/caddy, via: static, note: this page}
+  - {host: status.brick.nozdormu.cloud, to: brick9000, via: proxy, note: brick-status, read-only}
+  - {host: volume.brick.nozdormu.cloud, to: brick9000, via: proxy, note: brick9000's speaker slider}
+  - {host: lidlesseye.brick.nozdormu.cloud/cam, to: lidlesseye, via: proxy, note: MediaMTX's HLS player}
+
+# The data flows: what moves where. Each hop was traced in the repos on
+# 2026-12-10 (src: where). A flow is drawn as a Sankey diagram, which can't
+# loop, so a reply that goes back the way it came is a note on its hop. A
+# `topic:` is a Kafka topic, a `disk:` a folder on a host, a `thing:` anything
+# else worth a box.
+flows:
+  - id: metrics
+    name: Metrics
+    summary: Prometheus scrapes the cluster and the hosts off it, takes pushes from batch jobs, keeps 72 h, and sends only the brick:* series on to VictoriaMetrics for 90 days.
+    hops:
+      - {from: "monitoring/kube-prometheus-stack-prometheus-node-exporter", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "every node's metrics"}
+      - {from: "monitoring/kube-prometheus-stack-kube-state-metrics", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "the cluster's objects as metrics"}
+      - {from: "thing:apps' /metrics", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "ServiceMonitors and PodMonitors in every namespace"}
+      - {from: "home-assistant/home-assistant", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "/api/prometheus (hass_*)", src: "home-assistant README"}
+      - {from: "front-door/caddy", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "Caddy metrics :9180"}
+      - {from: "brick9000", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, brick-plasma, brick-status"}
+      - {from: "brick1982", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, the wall panel :8767"}
+      - {from: "presto", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "the room sensor :8767"}
+      - {from: "lidlesseye", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, MediaMTX :9998"}
+      - {from: "brick69", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "vmagent remote_write through prometheus.brick (node-exporter, backlog)", src: "wigle-sync pi/metrics"}
+      - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "textfile collector (control-plane backup times)"}
+      - {from: "wigle/wigle-sync", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
+      - {from: "chuck/importer", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
+      - {from: "games/brick-games-scan", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
+      - {from: "front-door/timeline-feed", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
+      - {from: "front-door/deps-feed", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
+      - {from: "monitoring/pushgateway-prometheus-pushgateway", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "pushed job metrics"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "monitoring/victoriametrics", data: "remote_write, brick:* recordings only (90 d)"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "monitoring/kube-prometheus-stack-grafana", data: "datasource"}
+      - {from: "monitoring/victoriametrics", to: "monitoring/kube-prometheus-stack-grafana", data: "datasource (the long view)"}
+  - id: queries
+    name: Who reads Prometheus
+    summary: Beyond Grafana, five readers ask Prometheus directly, and three devices show the answers.
+    hops:
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "brick9000", data: "PromQL for the status board (cluster health, wigle-sync)"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "presto/presto-feed", data: "PromQL every 30 s (cluster, HA temperatures, WAN rates)"}
+      - {from: "presto/presto-feed", to: "presto", data: "/brick.json"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "wigle/wigle-console", data: "run metrics"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "brick1982", data: "/api/v1/alerts for the panel's ALERTS screen"}
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "monitoring/kube-prometheus-stack-grafana", data: "datasource"}
+  - id: logs-traces
+    name: Logs and traces
+    summary: Alloy ships every pod's log and every node's journal to Loki; apps send OTLP spans (brick-observe) to the collector, which passes them to Tempo.
+    hops:
+      - {from: "thing:pod logs", to: "monitoring/alloy", data: "/var/log/pods on every node"}
+      - {from: "thing:node journals", to: "monitoring/alloy", data: "journald, by host and unit"}
+      - {from: "monitoring/alloy", to: "monitoring/loki", data: "logs"}
+      - {from: "thing:apps (brick-observe)", to: "monitoring/otel-collector-opentelemetry-collector", data: "OTLP gRPC spans"}
+      - {from: "monitoring/otel-collector-opentelemetry-collector", to: "monitoring/tempo", data: "traces"}
+      - {from: "monitoring/loki", to: "monitoring/kube-prometheus-stack-grafana", data: "datasource"}
+      - {from: "monitoring/tempo", to: "monitoring/kube-prometheus-stack-grafana", data: "datasource"}
+      - {from: "monitoring/loki", to: "wigle/wigle-console", data: "LogQL, 96 h of runs and faults"}
+  - id: alerts
+    name: Alerts
+    summary: Prometheus fires, Alertmanager hands each alert to notify-bridge, which writes it to the Kafka topic notifications (30 days) for the board and the panel. Phone pages are paused.
+    hops:
+      - {from: "monitoring/prometheus-kube-prometheus-stack-prometheus", to: "monitoring/alertmanager-kube-prometheus-stack-alertmanager", data: "alerts"}
+      - {from: "monitoring/alertmanager-kube-prometheus-stack-alertmanager", to: "notify/notify-bridge", data: "webhook /alertmanager (info, Watchdog, maintenance go nowhere)", note: "notify-bridge also reads /api/v2/alerts back to reconcile"}
+      - {from: "notify/notify-bridge", to: "topic:notifications", data: "alert events (brick_observe.notify)"}
+      - {from: "overwatch/overwatch-bus", to: "topic:notifications", data: "security heads-ups"}
+      - {from: "topic:notifications", to: "brick9000", data: "the board's Anomalies page", note: "brick-status writes its own problems to the topic too"}
+      - {from: "topic:notifications", to: "brick1982", data: "brick-panel's sound events"}
+      - {from: "monitoring/alertmanager-kube-prometheus-stack-alertmanager", to: "presto/presto-alerts", data: "read and silence API"}
+      - {from: "presto/presto-alerts", to: "presto", data: "the pager, polled every 2 min"}
+      - {from: "brick9000", to: "ntfy", data: "phone pages (PAUSED since 2026-10-26)"}
+      - {from: "ntfy", to: "phones", data: "pages (paused)"}
+  - id: wardriving
+    name: Wardriving
+    summary: Kismet's logs come off the two wardriving Pis over SFTP each hour, go up to WiGLE, and leave a ledger and the Bluetooth sightings in Kafka for the console and the radar.
+    hops:
+      - {from: "brick69", to: "wigle/wigle-sync", data: ".wiglecsv files over SFTP, hourly", note: "uploaded files are moved to uploaded/ on the Pi"}
+      - {from: "scootypuffsr", to: "wigle/wigle-sync", data: ".wiglecsv files over SFTP, hourly"}
+      - {from: "wigle/wigle-sync", to: "wigle", data: "uploads (POST /file/upload)"}
+      - {from: "wigle/wigle-sync", to: "topic:wigle-sync.files", data: "the ledger, a SHA-256 per uploaded file"}
+      - {from: "wigle/wigle-sync", to: "topic:wigle-sync.sightings", data: "Bluetooth sightings per device per drive"}
+      - {from: "wigle/wigle-sync", to: "topic:wigle-sync.follows", data: "follows-me candidates"}
+      - {from: "topic:wigle-sync.follows", to: "wigle/wigle-console", data: "the FOLLOWS ME panel"}
+      - {from: "wigle", to: "wigle/wigle-console", data: "rank, upload queue, per-upload KML for the radar", note: "the console also checks the Pis' SSH port (are they home)"}
+      - {from: "wigle/wigle-console", to: "phones", data: "wigle.brick and radar.brick"}
+  - id: overwatch
+    name: Overwatch
+    summary: Bluetooth scanners on bricktop and brick666, the Wi-Fi monitors and the router's UPnP table feed the web page and the bus; the bus raises heads-ups on Kafka.
+    hops:
+      - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-web", data: "BLE tracker and gadget sightings (bricktop, brick666)"}
+      - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-bus", data: "BLE sightings"}
+      - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-web", data: "Wi-Fi monitor-mode state"}
+      - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-bus", data: "Wi-Fi state"}
+      - {from: "router", to: "overwatch/overwatch-upnp", data: "UPnP port mappings every 60 s"}
+      - {from: "overwatch/overwatch-upnp", to: "overwatch/overwatch-web", data: "the router's open ports"}
+      - {from: "overwatch/overwatch-upnp", to: "overwatch/overwatch-bus", data: "open ports"}
+      - {from: "overwatch/overwatch-bus", to: "topic:notifications", data: "security.<feed> heads-ups"}
+      - {from: "overwatch/overwatch-web", to: "brick1982", data: "/api/state every 30 s for the panel"}
+  - id: jokes
+    name: Jokes
+    summary: Jenkins starts the importer on demand; it pulls jokes from api.chucknorris.io into Postgres, which the reader serves.
+    hops:
+      - {from: "jenkins/jenkins", to: "chuck/importer", data: "a Job from the suspended CronJob"}
+      - {from: "chucknorris", to: "chuck/importer", data: "jokes (random, by category, by search)"}
+      - {from: "chuck/importer", to: "chuck/postgres", data: "joke rows"}
+      - {from: "chuck/postgres", to: "chuck/reader", data: "jokes"}
+  - id: home-in
+    name: Home, into Home Assistant
+    summary: "What Home Assistant hears: the thermostat over HomeKit, the room sensors, the weather, the calendars, the router, the shopping list page."
+    hops:
+      - {from: "ecobee", to: "home-assistant/home-assistant", data: "the thermostat over HomeKit (local)"}
+      - {from: "brick1982", to: "home-assistant/home-assistant", data: "the bedroom's SHT35, each minute"}
+      - {from: "presto", to: "home-assistant/home-assistant", data: "the desk's room sensor, each minute"}
+      - {from: "nws", to: "home-assistant/home-assistant", data: "outside temperature and humidity"}
+      - {from: "google-calendar", to: "home-assistant/home-assistant", data: "calendars"}
+      - {from: "router", to: "home-assistant/home-assistant", data: "WAN status and rates (UPnP)"}
+      - {from: "ha-shopping/ha-shopping", to: "home-assistant/home-assistant", data: "todo.shopping_list, read and write"}
+  - id: home-out
+    name: Home, out of Home Assistant
+    summary: "What Home Assistant drives and serves: the lights, the panels, the board, the Presto, and the camera batteries on Kafka."
+    hops:
+      - {from: "home-assistant/home-assistant", to: "ecobee", data: "setpoint changes"}
+      - {from: "home-assistant/home-assistant", to: "lamp-proxy", data: "light commands for the Hue bulbs (Bluetooth LE)", note: "button presses come back the same way"}
+      - {from: "home-assistant/home-assistant", to: "brick1982", data: "climate and lights for the panel, polled every 5 s", note: "the panel's taps come back as commands"}
+      - {from: "home-assistant/home-assistant", to: "cyd-panels", data: "climate, lights, calendar, shopping list"}
+      - {from: "home-assistant/home-assistant", to: "presto", data: "the Hue lights"}
+      - {from: "home-assistant/home-assistant", to: "brick9000", data: "the Hue lamp button on the board"}
+      - {from: "home-assistant/home-assistant", to: "topic:home-assistant.batteries", data: "the Ring cameras' battery levels"}
+      - {from: "topic:home-assistant.batteries", to: "brick9000", data: "camera batteries on the board"}
+  - id: panel-sources
+    name: The wall panel's internet
+    summary: brick1982's panel asks three weather services in turn and one for planes overhead.
+    hops:
+      - {from: "nws", to: "brick1982", data: "weather (first)"}
+      - {from: "openmeteo", to: "brick1982", data: "weather (fallback)"}
+      - {from: "metno", to: "brick1982", data: "weather (last fallback)"}
+      - {from: "adsb", to: "brick1982", data: "planes overhead (RADAR)"}
+  - id: presto
+    name: Presto photos
+    summary: Photos and media go up through presto.brick; the converter makes frames for the Presto, the sorter files music and movies on /extra, and the panel and the arcade take their picks.
+    hops:
+      - {from: "phones", to: "presto/presto-photos-web", data: "photo, audio and video uploads"}
+      - {from: "presto/presto-photos-web", to: "presto/presto-photos-convert", data: "HEIC, JPEG, PNG uploads (volume presto-photos)"}
+      - {from: "presto/presto-photos-convert", to: "presto", data: "frames, every 10 min, through presto-photos-web"}
+      - {from: "presto/presto-photos-web", to: "presto/presto-media-sort", data: "the media inbox"}
+      - {from: "presto/presto-media-sort", to: "disk:brick2000 /extra/movies, /extra/music", data: "filed media"}
+      - {from: "presto/presto-photos-web", to: "brick1982", data: "photos (manifest.json)"}
+      - {from: "presto/presto-photos-web", to: "brick9000", data: "media picks (brick-videos.timer)"}
+      - {from: "presto/presto-photos-web", to: "laptop", data: "the handhelds' picks (handheld_sync.py, then adb)"}
+      - {from: "openmeteo", to: "presto", data: "the forecast"}
+  - id: media
+    name: Media
+    summary: /extra on brick2000 is the media store. A 480p converter, the Samba shares, a nightly replica on bricktop and brick9000's copies all read from it.
+    hops:
+      - {from: "disk:brick2000 /extra", to: "media/movies-480p", data: "new videos every 30 min"}
+      - {from: "media/movies-480p", to: "disk:brick2000 /extra/movies/480p", data: "480p copies"}
+      - {from: "disk:brick2000 /extra", to: "media/movies-convert-server", data: "the backlog"}
+      - {from: "media/movies-convert-server", to: "media/movies-convert-worker", data: "backlog videos to convert"}
+      - {from: "disk:bricktop /srv/ssd2/extra", to: "media/movies-convert-worker", data: "the originals, from the replica"}
+      - {from: "media/movies-convert-worker", to: "disk:brick2000 /extra/movies/480p", data: "480p copies, sent back through the server"}
+      - {from: "disk:brick2000 /extra", to: "media/extra-rsync", data: "everything"}
+      - {from: "media/extra-rsync", to: "media/extra-replica", data: "rsync nightly 02:15, 2 MB/s, no delete"}
+      - {from: "media/extra-replica", to: "disk:bricktop /srv/ssd2/extra", data: "the replica"}
+      - {from: "disk:brick2000 /extra", to: "media/media-samba", data: "movies and games, read-only"}
+      - {from: "media/media-samba", to: "laptop", data: "SMB at .225"}
+      - {from: "media/media-samba", to: "handhelds", data: "SMB at .225"}
+      - {from: "media/media-samba", to: "brick9000", data: "movies to play"}
+      - {from: "disk:brick2000 /extra", to: "brick9000", data: "ROMs and BIOS, rsync over SSH daily (brick-roms.timer)"}
+  - id: cameras
+    name: Cameras
+    summary: lidlesseye's stream feeds a snapshot every five minutes onto /extra and the watch that names what moves on bricktop's GPU.
+    hops:
+      - {from: "lidlesseye", to: "cameras/lidlesseye-snapshots", data: "an RTSP frame every 5 min"}
+      - {from: "cameras/lidlesseye-snapshots", to: "disk:brick2000 /extra/cameras/lidlesseye", data: "snapshots"}
+      - {from: "lidlesseye", to: "lidlesseye-watch/lidlesseye-watch", data: "the RTSP stream, around the clock"}
+      - {from: "lidlesseye-watch/lidlesseye-watch", to: "disk:bricktop /srv/ssd2", data: "frames (they stay on bricktop)"}
+      - {from: "lidlesseye-watch/lidlesseye-watch", to: "phones", data: "lidlesseye.brick (the watch console)"}
+      - {from: "lidlesseye", to: "phones", data: "lidlesseye.brick/cam: MediaMTX's HLS, through Caddy"}
+  - id: games
+    name: Games
+    summary: A nightly scan catalogs the ROMs by name and fetches art, facts, ratings, manuals and guides; saves sync through their own single-broker Kafka.
+    hops:
+      - {from: "disk:brick2000 /extra/games/roms", to: "games/brick-games-scan", data: "ROM file names (never contents)"}
+      - {from: "github", to: "games/brick-games-scan", data: "box art and facts (libretro-thumbnails, libretro-database)"}
+      - {from: "game-sources", to: "games/brick-games-scan", data: "ratings, manuals, guides, GameFAQs links"}
+      - {from: "games/brick-games-scan", to: "disk:brick2000 /extra/brick-games", data: "the library and the catalog"}
+      - {from: "laptop", to: "disk:brick2000 /extra/brick-games", data: "hand-saved GameFAQs guides"}
+      - {from: "disk:brick2000 /extra/brick-games", to: "games/brick-games-web", data: "the catalog page"}
+      - {from: "brick9000", to: "games/brick-games-saves", data: "game saves (/api/saves)"}
+      - {from: "handhelds", to: "games/brick-games-saves", data: "game saves, through the laptop (adb)"}
+      - {from: "games/brick-games-saves", to: "topic:saves.events", data: "save events by game (games/brick-games-kafka)"}
+      - {from: "games/brick-games-saves", to: "disk:brick2000 /extra/brick-games", data: "save versions and history"}
+  - id: delivery
+    name: Delivery
+    summary: Jenkins polls GitHub and builds images to Docker Hub on bricktop; Argo CD deploys from git; Renovate opens update PRs, and GitHub Actions runs the tests.
+    hops:
+      - {from: "github", to: "jenkins/jenkins", data: "branch polling every 2 min (no webhooks)", note: "Jenkins reports commit statuses back"}
+      - {from: "jenkins/jenkins", to: "thing:BuildKit (bricktop)", data: "a build per commit"}
+      - {from: "thing:BuildKit (bricktop)", to: "dockerhub", data: "whitepatrick/* multi-arch images"}
+      - {from: "dockerhub", to: "thing:every node", data: "image pulls"}
+      - {from: "github", to: "argocd/argocd-repo-server", data: "manifests and values from main, every 3 min"}
+      - {from: "helm-repos", to: "argocd/argocd-repo-server", data: "charts"}
+      - {from: "argocd/argocd-repo-server", to: "argocd/argocd-application-controller", data: "rendered manifests"}
+      - {from: "argocd/argocd-application-controller", to: "thing:every namespace", data: "deploys, self-heals"}
+      - {from: "renovate/renovate", to: "github", data: "dependency update PRs (Saturdays 06:00)"}
+      - {from: "github", to: "github-actions", data: "pull requests and pushes"}
+      - {from: "github", to: "brick9000", data: "git fetch by its deploy timer, every 2 h"}
+      - {from: "github", to: "brick1982", data: "git fetch by its deploy timer, every 2 h"}
+      - {from: "jenkins/jenkins", to: "brick9000", data: "SSH deploy and maintenance jobs"}
+      - {from: "laptop", to: "jenkins/jenkins", data: "deploy jobs (generic-webhook-trigger)"}
+      - {from: "github", to: "front-door/timeline-feed", data: "merged pull requests, hourly"}
+  - id: front-door
+    name: Front door
+    summary: Every *.brick name resolves to .221 at the router; Caddy answers, with the Let's Encrypt wildcard it gets through Porkbun, and passes each name to Traefik or off the cluster.
+    hops:
+      - {from: "phones", to: "router", data: "name lookups (a host-table entry per app)"}
+      - {from: "phones", to: "front-door/caddy", data: "HTTPS to 192.168.1.221 (kube-vip)"}
+      - {from: "laptop", to: "front-door/caddy", data: "HTTPS to 192.168.1.221 (kube-vip)"}
+      - {from: "letsencrypt", to: "front-door/caddy", data: "the wildcard certificate"}
+      - {from: "front-door/caddy", to: "porkbun", data: "DNS-01 TXT records"}
+      - {from: "front-door/caddy", to: "kube-system/traefik", data: "every app's name"}
+      - {from: "kube-system/traefik", to: "thing:the apps", data: "by host name (ingresses)"}
+      - {from: "front-door/caddy", to: "brick9000", data: "status and volume (192.168.1.224:8765)"}
+      - {from: "front-door/caddy", to: "lidlesseye", data: "/cam (192.168.1.232:8888)"}
+  - id: backups
+    name: Backups
+    summary: Each night brickronomicon backs up the control plane, encrypted, keeps 7 at home and pushes a copy to bricktop (30 kept). No volume's data is backed up.
+    hops:
+      - {from: "brickronomicon", to: "disk:brickronomicon /var/backups/brick-cp", data: "k3s datastore, TLS, sealed-secrets keys, host config (age, 03:40, keep 7)"}
+      - {from: "brickronomicon", to: "disk:bricktop /srv/ssd1/backups", data: "the archive over rsync, a write-only key, keep 30"}
+      - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "backup times (BrickControlPlaneBackup* alerts)"}
