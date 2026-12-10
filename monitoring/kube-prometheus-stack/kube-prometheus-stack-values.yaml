@@ -32,12 +32,18 @@ alertmanager:
         target_matchers: ['alertname != BrickNodeInMaintenance']
         equal: [node]
       - source_matchers: ['alertname = BrickNodeDown']
-        target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|NodeSystemdServiceFailed|BrickUnitReportStale|BrickClockNotSynced"']
+        target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|NodeSystemdServiceFailed|BrickUnitReportStale|BrickClockNotSynced|BrickExtraNotMounted"']
         equal: [node]
       - source_matchers: ['alertname =~ "BrickNodeDown|BrickNodeInMaintenance|BrickControlPlaneUnreachable"']
         target_matchers: ['alertname =~ "TargetDown|PrometheusOperatorListErrors|PrometheusOperatorWatchErrors|PrometheusKubernetesListWatchFailures|KubeAPIInstanceUnreachable"']
       - source_matchers: ['alertname = BrickControlPlaneUnreachable']
         target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|BrickNodeDown|KubeAPIDown"']
+      # brick2000's USB drive away: everything that lives on it is a symptom
+      # (its pods wait or restart, its jobs fail, its Argo apps go Degraded).
+      - source_matchers: ['alertname = BrickExtraNotMounted']
+        target_matchers: ['namespace =~ "media|cameras|games|presto"']
+      - source_matchers: ['alertname = BrickExtraNotMounted']
+        target_matchers: ['alertname =~ "ArgoAppUnhealthy|ArgoSyncFailing"', 'name =~ "brick-games|presto"']
     route:
       group_by: [alertname, namespace]
       group_wait: 10s
@@ -527,6 +533,21 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed (a CronJob's latest run, or a Job of its own)"
+          # brick2000's /extra (the USB exFAT drive): not mounted, or the
+          # kernel reports it broken. Only while brick2000's node-exporter
+          # answers (otherwise BrickNodeDown says it). docs/stability.md.
+          - alert: BrickExtraNotMounted
+            expr: >-
+              (
+                absent(node_filesystem_size_bytes{node="brick2000", mountpoint="/extra", fstype="exfat"})
+                or (node_filesystem_device_error{node="brick2000", mountpoint="/extra"} == 1)
+              )
+              and on () (max(up{job="node-exporter", node="brick2000"}) == 1)
+            for: 3m
+            labels:
+              severity: warning
+            annotations:
+              summary: "brick2000's /extra drive isn't mounted (or is failing): its pods wait for it"
           - alert: BrickNodeInMaintenance
             expr: max by (node) (brick_maintenance_until_seconds) > time()
             labels:

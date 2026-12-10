@@ -306,6 +306,61 @@ class ReplicaTest(unittest.TestCase):
         self.assertEqual(env["REPLICA"], "/replica")
 
 
+class DriveGuardTest(unittest.TestCase):
+    """docs/stability.md workstream 2: nothing runs on, or writes to, a missing /extra."""
+
+    def run_replica(self, rsync_body: str) -> subprocess.CompletedProcess:
+        cron = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-replica.yaml")}[("CronJob", "extra-replica")]
+        [container] = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            (tools / "rsync").write_text("#!/bin/sh\necho \"rsync $*\" >> " + f"{tmp}/calls\n" + rsync_body)
+            (tools / "rsync").chmod(0o755)
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+            result = subprocess.run([*container["command"], *container["args"]], capture_output=True, text=True, env=env)
+            result.calls = (tools / "calls").read_text().splitlines()
+            return result
+
+    def test_the_replica_copies_nothing_without_the_drive_marker(self):
+        result = self.run_replica('case "$*" in *.brick-mounted*) exit 23 ;; esac\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("isn't mounted", result.stderr)
+        self.assertEqual(len(result.calls), 1)  # the marker check only, no copy
+
+    def test_the_replica_copies_with_the_drive_marker(self):
+        result = self.run_replica("exit 0\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.calls), 2)
+        self.assertIn("rsync://extra-rsync:8730/extra/", result.calls[1])
+
+    def test_convert_stops_without_the_drive_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "library", Path(tmp) / "480p"
+            env = dict(os.environ, SRC=str(src), DST=str(dst), MARKER=str(Path(tmp) / ".brick-mounted"))
+            result = subprocess.run(["bash", str(MEDIA / "convert-480p.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("drive not mounted", result.stderr)
+            self.assertFalse(src.exists() or dst.exists())
+
+    def test_brick2000_pods_never_create_extra_folders_and_long_runners_check_the_marker(self):
+        long_running = set()
+        for path in (*MEDIA.glob("*.yaml"), ROOT / "cameras" / "cameras.yaml"):
+            for doc in docs(path):
+                spec = doc.get("spec", {})
+                pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
+                if not pod:
+                    continue
+                extra = [v for v in pod.get("volumes", []) if v.get("hostPath", {}).get("path", "").startswith("/extra")]
+                for volume in extra:
+                    with self.subTest(workload=doc["metadata"]["name"], volume=volume["name"]):
+                        self.assertEqual(volume["hostPath"]["type"], "Directory")
+                if extra and doc["kind"] == "Deployment":
+                    probe = pod["containers"][0]["livenessProbe"]["exec"]["command"]
+                    self.assertIn(".brick-mounted", " ".join(probe))
+                    long_running.add(doc["metadata"]["name"])
+        self.assertEqual(long_running, {"extra-rsync", "media-samba", "movies-convert-server"})
+
+
 class SidecarTest(unittest.TestCase):
     """Posters, subtitles and metadata follow the videos to 480p (media-ingest ships them)."""
 

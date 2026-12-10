@@ -84,6 +84,8 @@ spec:
                   value: /movies/480p
                 - name: THREADS
                   value: "2"
+                - name: MARKER
+                  value: /movies/.brick-mounted
               volumeMounts:
                 - name: movies
                   mountPath: /movies
@@ -108,8 +110,10 @@ spec:
           volumes:
             - name: movies
               hostPath:
+                # Directory: with the drive away the run waits; it never makes
+                # an empty movies folder on brick2000's own disk (docs/stability.md).
                 path: /extra/movies
-                type: DirectoryOrCreate
+                type: Directory
             - name: scripts
               configMap:
                 name: movies-script

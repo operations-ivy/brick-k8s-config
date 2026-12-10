@@ -65,16 +65,23 @@ spec:
           readinessProbe:
             tcpSocket: {port: smb}
             periodSeconds: 10
+          # Alive: both shares' drive markers read. A drive unplugged and back
+          # leaves these subfolder mounts dead (propagation only brings new
+          # mounts *under* them): restart the pod. Samba exits by itself
+          # (FAIL_FAST) if it dies.
           livenessProbe:
-            tcpSocket: {port: smb}
+            exec:
+              command: [sh, -c, "cat /shares/movies/.brick-mounted /shares/games/.brick-mounted >/dev/null"]
             initialDelaySeconds: 20
             periodSeconds: 30
+            timeoutSeconds: 10
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 512Mi}
           volumeMounts:
-            # HostToContainer: a remount of /extra (the drive unplugged and
-            # back) shows up here without restarting the pod.
+            # HostToContainer: mounts made under these folders show up here.
+            # A remount of /extra itself doesn't; the liveness probe restarts
+            # the pod for that.
             - {name: movies, mountPath: /shares/movies, mountPropagation: HostToContainer}
             - {name: games, mountPath: /shares/games, mountPropagation: HostToContainer}
       volumes:
