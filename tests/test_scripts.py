@@ -385,7 +385,8 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertTrue(out.startswith(live))
         self.assertIn(f"resolv-conf: {join_worker.POD_RESOLV}", out.splitlines())
         self.assertEqual(join_worker.with_resolv_conf(out), out)  # idempotent
-        servers = [l.split()[1] for l in join_worker.POD_RESOLV_TEXT.splitlines() if l.startswith("nameserver")]
+        servers = [line.split()[1] for line in join_worker.POD_RESOLV_TEXT.splitlines()
+                   if line.startswith("nameserver")]
         self.assertEqual(servers, ["192.168.1.1"])  # no IPv6: the cluster is IPv4 only
 
 

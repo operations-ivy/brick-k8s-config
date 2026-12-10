@@ -78,6 +78,7 @@ AGENT_ENV = "/etc/systemd/system/k3s-agent.service.env"
 WIRED_SUBNET = ipaddress.ip_network("10.77.0.0/24")
 WIRED_CONNECTION = "brick-wired"
 POD_RESOLV = "/etc/brick/resolv.conf"
+POD_RESOLV_COMMENT = "# Pods' DNS: the router, IPv4 only, whatever the host's Wi-Fi says."
 POD_RESOLV_TEXT = ("# Pods' DNS (k3s resolv-conf, scripts/join-worker): the router, IPv4 only.\n"
                    "nameserver 192.168.1.1\n")
 REGISTRIES = Path(__file__).resolve().parent.parent / "k3s" / "registries.yaml"
@@ -303,9 +304,9 @@ def with_node_net(config: str, ip: str, iface: str) -> str:
 
 def with_resolv_conf(config: str) -> str:
     """config.yaml with resolv-conf set to POD_RESOLV, keeping every other line."""
-    comment = "# Pods' DNS: the router, IPv4 only, whatever the host's Wi-Fi says."
-    lines = [line for line in config.splitlines() if not line.startswith("resolv-conf:") and line != comment]
-    return "\n".join([*lines, comment, f"resolv-conf: {POD_RESOLV}"]) + "\n"
+    lines = [line for line in config.splitlines()
+             if not line.startswith("resolv-conf:") and line != POD_RESOLV_COMMENT]
+    return "\n".join([*lines, POD_RESOLV_COMMENT, f"resolv-conf: {POD_RESOLV}"]) + "\n"
 
 
 def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
@@ -371,12 +372,13 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
         else:
             say(f"taint the node {AMD64_TAINT}")
             new_config = with_node_taint(new_config, AMD64_TAINT)
-    if with_resolv_conf(new_config) == new_config:
+    with_dns = with_resolv_conf(new_config)
+    if with_dns == new_config:
         say(f"pods' DNS: already {POD_RESOLV}")
     else:
         say(f"pods' DNS from {POD_RESOLV}, the router over IPv4")
-        new_config = with_resolv_conf(new_config)
-    if ssh(host, f"cat {POD_RESOLV} 2>/dev/null || true") != POD_RESOLV_TEXT and not dry:
+        new_config = with_dns
+    if not dry and ssh(host, f"cat {POD_RESOLV} 2>/dev/null || true") != POD_RESOLV_TEXT:
         ssh(host, f"sudo install -d /etc/brick && sudo tee {POD_RESOLV} >/dev/null", input=POD_RESOLV_TEXT)
     restart = False
     if new_config != config and not dry:
