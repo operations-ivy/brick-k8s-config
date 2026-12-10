@@ -1,5 +1,5 @@
 # The alloy Helm release: chart pinned here, values from git
-# (monitoring/alloy/alloy-values.yaml). Bump the chart here and in validate.yaml together.
+# (monitoring/alloy/alloy-values.yaml). The chart's one pin: Renovate bumps it here (renovate/), validate reads it.
 #
 # Automated (#42): a merge to main is a deploy, a hand-made change is put
 # back, and an object deleted from git is deleted here.

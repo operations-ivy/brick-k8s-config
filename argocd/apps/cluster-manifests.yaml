@@ -3,7 +3,8 @@
 # (the Wi-Fi watchdog), argocd/theme/ (Argo CD's stylesheet), media/ (the
 # movies-480p converter), cameras/ (lidlesseye's snapshots), coredns/ (the
 # cluster DNS's Deployment: k3s keeps the rest, see coredns/coredns.yaml),
-# storage/ (the local-path provisioner, on Retain), and the
+# storage/ (the local-path provisioner, on Retain), renovate/ (the weekly
+# dependency-update PRs), and the
 # namespaces (Strimzi's, Kafka's and nvidia among them). Not the rest of argocd/ (Argo's own app and the app list), Helm values,
 # validate.yaml, debug/ (applied by hand only while debugging), or
 # traefik/ (k3s's own add-on config stays with k3s, #42).
@@ -23,7 +24,7 @@ spec:
     path: .
     directory:
       recurse: true
-      include: '{argocd/theme/*.yaml,dashboard/*.yaml,monitoring/*.yaml,monitoring/dashboards/*.yaml,nfd/nfd-namespace.yaml,nfd/node-feature-rules.yaml,nvidia/nvidia-namespace.yaml,secrets/sealed-secrets-namespace.yaml,strimzi/strimzi-namespace.yaml,kafka/kafka-namespace.yaml,media/*.yaml,cameras/*.yaml,coredns/*.yaml,storage/*.yaml,node-health/*.yaml}'
+      include: '{argocd/theme/*.yaml,dashboard/*.yaml,monitoring/*.yaml,monitoring/dashboards/*.yaml,nfd/nfd-namespace.yaml,nfd/node-feature-rules.yaml,nvidia/nvidia-namespace.yaml,secrets/sealed-secrets-namespace.yaml,strimzi/strimzi-namespace.yaml,kafka/kafka-namespace.yaml,media/*.yaml,cameras/*.yaml,coredns/*.yaml,storage/*.yaml,renovate/*.yaml,node-health/*.yaml}'
   destination:
     server: https://kubernetes.default.svc
   # The Dashboard writes its own CSRF key into this Secret at start (as

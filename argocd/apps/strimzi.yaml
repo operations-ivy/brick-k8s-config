@@ -1,6 +1,6 @@
 # The strimzi Helm release (the Strimzi cluster operator): chart pinned here,
-# values from git (strimzi/strimzi-values.yaml). Bump the chart here and in
-# validate.yaml together. Chart from Strimzi's OCI registry (no oci:// prefix
+# values from git (strimzi/strimzi-values.yaml). The chart's one pin:
+# Renovate bumps it here (renovate/), validate reads it. Chart from Strimzi's OCI registry (no oci:// prefix
 # for Argo). It brings the Kafka CRDs, which kafka/ (apps/kafka.yaml) needs.
 #
 # Automated (#42): a merge to main is a deploy, a hand-made change is put

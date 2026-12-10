@@ -176,6 +176,21 @@ class ValidateTests(unittest.TestCase):
             "argocd app x: automated sync is off", "argocd app x: on branch b (scripts/trial-branch x main)",
             "helm release loki: no Argo CD Application of that name"])
 
+    def test_pull_command_by_repo_kind(self):
+        http = {"repoURL": "https://grafana.github.io/helm-charts", "chart": "loki", "targetRevision": "7.3.0"}
+        self.assertEqual(validate.pull_command(http),
+                         ["helm", "pull", "loki", "--repo", "https://grafana.github.io/helm-charts", "--version", "7.3.0"])
+        oci = {"repoURL": "quay.io/strimzi-helm", "chart": "strimzi-kafka-operator", "targetRevision": "1.3.0"}
+        self.assertEqual(validate.pull_command(oci),
+                         ["helm", "pull", "oci://quay.io/strimzi-helm/strimzi-kafka-operator", "--version", "1.3.0"])
+
+    def test_every_release_has_its_chart_in_an_argo_app(self):
+        config = yaml.safe_load((validate.ROOT / "validate.yaml").read_text())
+        charts = validate.argo_charts()
+        for r in config["releases"]:
+            with self.subTest(r["name"]):
+                self.assertIn("targetRevision", charts.get(r["name"], {}), "no Argo CD app pinning its chart")
+
     def test_roleless_nodes(self):
         def node(name, *roles):
             return {"metadata": {"name": name, "labels": {f"node-role.kubernetes.io/{r}": "" for r in roles}}}

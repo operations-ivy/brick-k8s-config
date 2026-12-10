@@ -1,0 +1,160 @@
+# Renovate: dependency updates as pull requests, in every homelab repo, once a
+# week (homelab-context docs/delivery.md, "Dependency updates").
+#
+# Self-hosted, a CronJob on bricktop, with one global config here: no repo
+# needs a renovate.json of its own and there are no onboarding PRs. Per repo:
+# one PR for the minor and patch updates together, one per Argo CD chart (each
+# chart bump is a deploy of its own), one per major; at most 5 open at once. Nothing automerges: the user merges, and each PR's `tests` check
+# says whether the update is green.
+#
+# What it reads: images in manifests and Helm values, the Helm charts the Argo
+# CD apps pin (argocd/apps/: the one place a chart's version lives; validate
+# reads it from there), Dockerfiles, Poetry, and GitHub Actions.
+#
+# Not bumped: our own images (whitepatrick/*: each repo's release flow tags
+# and pins them), what follows k3s (CoreDNS, the local-path provisioner:
+# bumped with k3s, coredns/coredns.yaml and storage/local-path.yaml), and the
+# Python base images' minor version (3.11 to 3.12 is a minor tag, a real move).
+#
+# The token is the renovate-token SealedSecret (brick-k8s-secrets
+# renovate/renovate-token-sealedsecret.yaml): a GitHub token with contents,
+# pull requests and workflows on operations-ivy's repos.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: renovate
+  labels:
+    name: renovate
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: renovate-config
+  namespace: renovate
+data:
+  config.yaml: |
+    platform: github
+    repositories:
+      - operations-ivy/brick-k8s-config
+      - operations-ivy/brick-cicd-config
+      - operations-ivy/brick-observe
+      - operations-ivy/brick-games
+      - operations-ivy/brick-panel
+      - operations-ivy/chucks-wisdom
+      - operations-ivy/ha-shopping
+      - operations-ivy/home-assistant
+      - operations-ivy/lidlesseye-watch
+      - operations-ivy/overwatch
+      - operations-ivy/presto
+      - operations-ivy/rpi_lcars
+      - operations-ivy/wigle-sync
+    onboarding: false
+    requireConfig: optional
+    timezone: America/New_York
+    prHourlyLimit: 0
+    prConcurrentLimit: 5
+    labels: [dependencies]
+    argocd:
+      managerFilePatterns: ["/^argocd/apps/.+\\.yaml$/"]
+    kubernetes:
+      managerFilePatterns: ["/\\.yaml$/"]
+    helm-values:
+      managerFilePatterns: ["/-values\\.yaml$/", "/(^|/)values\\.yaml$/"]
+    packageRules:
+      - description: >-
+          Minor and patch updates, one PR per repo; not the Argo CD apps'
+          charts, which get a PR each (a chart bump is a deploy of its own)
+        matchManagers: [kubernetes, helm-values, kustomize, dockerfile, poetry, github-actions]
+        matchUpdateTypes: [minor, patch, digest]
+        groupName: minor and patch updates
+        groupSlug: minor-patch
+      - description: debug/ is applied by hand only while debugging
+        matchFileNames: ["debug/**"]
+        enabled: false
+      - description: Our own images, tagged and pinned by each repo's release flow
+        matchDatasources: [docker]
+        matchPackageNames: ["whitepatrick/**", "docker.io/whitepatrick/**"]
+        enabled: false
+      - description: Images that follow k3s, bumped with it
+        matchDatasources: [docker]
+        matchPackageNames:
+          - rancher/mirrored-coredns-coredns
+          - rancher/local-path-provisioner
+          - rancher/mirrored-library-busybox
+        enabled: false
+      - description: Python's minor version is a real move, not a patch
+        matchDatasources: [docker]
+        matchPackageNames: ["python", "docker.io/library/python", "library/python"]
+        matchUpdateTypes: [minor, major]
+        enabled: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: renovate
+  namespace: renovate
+spec:
+  # Saturday 06:00: its PRs are there for the weekend.
+  schedule: "0 6 * * 6"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app: renovate
+        spec:
+          restartPolicy: Never
+          # bricktop: heavy compute runs there (homelab-context CLAUDE.md);
+          # Renovate clones every repo and resolves lockfiles.
+          nodeSelector:
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - key: chuck.io/amd64
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12021
+            runAsGroup: 12021
+            fsGroup: 12021
+          containers:
+            - name: renovate
+              image: renovate/renovate:45.28.2
+              env:
+                - name: RENOVATE_CONFIG_FILE
+                  value: /config/config.yaml
+                - name: RENOVATE_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: renovate-token
+                      key: token
+                - name: RENOVATE_BASE_DIR
+                  value: /work
+                - name: LOG_FORMAT
+                  value: json
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                limits:
+                  memory: 4Gi
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                - name: work
+                  mountPath: /work
+          volumes:
+            - name: config
+              configMap:
+                name: renovate-config
+            - name: work
+              emptyDir:
+                sizeLimit: 10Gi
