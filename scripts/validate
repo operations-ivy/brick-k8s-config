@@ -297,17 +297,21 @@ def roleless_nodes(nodes: list[dict]) -> list[str]:
     return errors
 
 
-def reclaim_problems(pvs: list[dict]) -> list[str]:
-    """Every PV on Retain: Delete takes a claim's folder with it when the
-    claim goes (Loki's logs, 2026-12-10; README, "Storage")."""
-    return [f"pv {pv['metadata']['name']} ({claim_name(pv)}): reclaimPolicy "
-            f"{pv['spec'].get('persistentVolumeReclaimPolicy')}, not Retain (README, \"Storage\")"
-            for pv in pvs if pv["spec"].get("persistentVolumeReclaimPolicy") != "Retain"]
-
-
 def claim_name(pv: dict) -> str:
     ref = pv["spec"].get("claimRef") or {}
     return f"{ref['namespace']}/{ref['name']}" if ref else "no claim"
+
+
+def reclaim_problems(pvs: list[dict]) -> list[str]:
+    """Every PV on Retain: Delete takes a claim's folder with it when the
+    claim goes (Loki's logs, 2026-12-10; README, "Storage")."""
+    problems = []
+    for pv in pvs:
+        policy = pv["spec"].get("persistentVolumeReclaimPolicy")
+        if policy != "Retain":
+            problems.append(f"pv {pv['metadata']['name']} ({claim_name(pv)}): reclaimPolicy {policy}, "
+                            f'not Retain (README, "Storage")')
+    return problems
 
 
 def check_health() -> list[str]:
