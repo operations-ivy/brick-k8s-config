@@ -23,7 +23,7 @@ data:
           "id": 1,
           "type": "stat",
           "title": "Alert-free days, last 7",
-          "description": "Days (UTC) with no alert firing but info, Watchdog and maintenance windows. Goal: up from 0 of 6 (2026-12-08).",
+          "description": "Days (UTC) with no alert firing but info, Watchdog and maintenance windows, out of the days measured (series kept since 2026-12-07). Goal: up from 0 of 6 (2026-12-08).",
           "datasource": {
             "type": "prometheus",
             "uid": "victoriametrics"
@@ -56,7 +56,23 @@ data:
                 ]
               }
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "days measured"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "text"
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "reduceOptions": {
@@ -65,7 +81,8 @@ data:
               ]
             },
             "colorMode": "value",
-            "graphMode": "none"
+            "graphMode": "none",
+            "textMode": "value_and_name"
           },
           "targets": [
             {
@@ -74,8 +91,19 @@ data:
                 "uid": "victoriametrics"
               },
               "refId": "A",
-              "expr": "sum_over_time((((count(max_over_time(brick:stability_alerts_firing:count[1d]))) or vector(0)) == bool 0)[7d:1d])",
-              "instant": true
+              "instant": true,
+              "legendFormat": "alert-free",
+              "expr": "sum_over_time((((count(max_over_time(brick:stability_alerts_firing:count[1d])) or vector(0)) == bool 0) and on () (count_over_time(brick:stability_alerts_sent:increase5m[1d]) > 0))[7d:1d]) or vector(0)"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "B",
+              "instant": true,
+              "legendFormat": "days measured",
+              "expr": "sum(sum_over_time((count_over_time(brick:stability_alerts_sent:increase5m[1d]) > bool 0)[7d:1d]))"
             }
           ]
         },
