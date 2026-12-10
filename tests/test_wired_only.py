@@ -1,0 +1,51 @@
+"""scripts/wired-only: what it reads from the node and what it sets."""
+
+import importlib.machinery
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+loader = importlib.machinery.SourceFileLoader("wired_only", str(SCRIPTS / "wired-only"))
+wo = importlib.util.module_from_spec(importlib.util.spec_from_loader("wired_only", loader))
+sys.modules["wired_only"] = wo
+loader.exec_module(wo)
+
+
+class ReadTest(unittest.TestCase):
+    def test_wired_is_the_device_and_its_address_on_the_switch(self):
+        self.assertEqual(wo.wired("eth0\n10.77.0.24/24\n"), wo.Link("eth0", "10.77.0.24"))
+
+    def test_not_on_the_switch_or_not_up_is_none(self):
+        self.assertIsNone(wo.wired("eth0\n192.168.1.183/24\n"))
+        self.assertIsNone(wo.wired("\n\n"))
+        self.assertIsNone(wo.wired("eth0\n"))
+
+    def test_the_default_device_is_the_lowest_metric(self):
+        routes = ("default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n"
+                  "default via 10.77.0.23 dev eth0 proto static metric 700\n")
+        self.assertEqual(wo.default_device(routes), "wlan0")
+        self.assertEqual(wo.default_device(routes.splitlines()[1]), "eth0")
+        self.assertIsNone(wo.default_device(""))
+
+
+class SetTest(unittest.TestCase):
+    def test_on_routes_through_the_gateway_behind_wifi(self):
+        args = wo.modify_args(True)
+        self.assertEqual(args["ipv4.gateway"], wo.GATEWAY)
+        self.assertEqual(args["ipv4.never-default"], "no")
+        self.assertGreater(int(args["ipv4.route-metric"]), 600)  # Wi-Fi wins when its radio is on
+
+    def test_off_is_never_default_again(self):
+        args = wo.modify_args(False)
+        self.assertEqual(args["ipv4.never-default"], "yes")
+        self.assertEqual(args["ipv4.gateway"], "")
+
+    def test_the_gateway_keeps_its_wifi(self):
+        with self.assertRaises(wo.Step):
+            wo.move(wo.GATEWAY_HOST, dry=True, say=lambda _: None)
+
+
+if __name__ == "__main__":
+    unittest.main()
