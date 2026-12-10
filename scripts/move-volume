@@ -15,7 +15,8 @@ the pin (the PV's nodeAffinity) can't be edited. So (the plan agreed
 2. the old PV set to Retain, before anything stops: a StatefulSet whose
    claim policy is whenScaled: Delete (Loki's chart default) deletes the
    claim when scaled to 0, and a local-path PV left on Delete takes the
-   folder with it (Loki's logs, 2026-12-10). Then Argo CD paused: `root`
+   folder with it (Loki's logs, 2026-12-10); it stays on Retain if the move
+   fails. Then Argo CD paused: `root`
    first (it would put the app's sync policy back), then the app; both
    are always resumed at the end, even after a failure
 3. the app stopped (replicas 0) and its pods gone
@@ -196,6 +197,10 @@ def set_auto_sync(app: str, on: bool) -> None:
     kubectl("-n", "argocd", "patch", "application", app, "--type=merge", "-p", json.dumps(patch))
 
 
+def set_reclaim_policy(pv: str, policy: str) -> None:
+    kubectl("patch", "pv", pv, "-p", json.dumps({"spec": {"persistentVolumeReclaimPolicy": policy}}))
+
+
 def wait(what: str, done: Callable[[], bool], seconds: int = 600) -> None:
     deadline = time.monotonic() + seconds
     while not done():
@@ -261,11 +266,9 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
 
     paused: list[str] = []
     stopped = rebound = False
-    policy = pv["spec"].get("persistentVolumeReclaimPolicy", "Delete")
-    retain = json.dumps({"spec": {"persistentVolumeReclaimPolicy": "Retain"}})
     try:
         say("2. old PV kept whatever happens; Argo CD paused")
-        kubectl("patch", "pv", pv["metadata"]["name"], "-p", retain)
+        set_reclaim_policy(pv["metadata"]["name"], "Retain")
         for name in (ROOT_APP, app.argo):
             if name and name not in paused:
                 set_auto_sync(name, False)
@@ -312,11 +315,9 @@ def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Sa
         say(f"  {app.name} Ready on {node}")
     except Step:
         if not rebound:
-            try:
-                kubectl("patch", "pv", pv["metadata"]["name"], "-p",
-                        json.dumps({"spec": {"persistentVolumeReclaimPolicy": policy}}))
-            except Step as e:
-                say(f"  the old PV stays on Retain ({e})")
+            # Never back to Delete here: if the StatefulSet already deleted the
+            # claim, the PV is Released and Delete would take the folder.
+            say(f"  the old PV {pv['metadata']['name']} stays on Retain; set it back by hand once its claim is bound")
         if stopped and not rebound:
             try:
                 scale(namespace, app, app.replicas)
