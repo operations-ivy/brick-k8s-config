@@ -11,7 +11,7 @@
 # How: the server (brickronomicon) has
 # /var/lib/rancher/k3s/server/manifests/local-storage.yaml.skip, so k3s no
 # longer re-applies its local-storage.yaml (the same as coredns/coredns.yaml).
-# This file is that manifest, k3s v1.36.4's, as rendered on the server.
+# This file is that manifest, k3s v1.36.7's, as rendered on the server.
 # A StorageClass's reclaimPolicy can't be changed in place: the switch to
 # Retain deleted the old class by hand once and Argo CD created this one
 # (existing PVs keep their own policy; each was patched to Retain).
@@ -101,6 +101,8 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        - name: CONFIG_MOUNT_PATH
+          value: /etc/config/
       volumes:
         - name: config-volume
           configMap:
@@ -149,5 +151,8 @@ data:
     spec:
       containers:
       - name: helper-pod
-        image: "rancher/mirrored-library-busybox:1.37.0"
+        image: "rancher/mirrored-library-busybox:1.38.0"
         imagePullPolicy: IfNotPresent
+        securityContext:
+          seLinuxOptions:
+            level: s0-s0:c0.c1023
