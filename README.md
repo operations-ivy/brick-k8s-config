@@ -212,8 +212,9 @@ one global config (no `renovate.json` in the repos, no onboarding PRs). Per
 repo: one PR for the minor and patch updates together, one per Argo CD chart,
 one per major; at most 5 open. Nothing automerges: each PR's `tests` check
 says whether it's green, and the user merges. Not bumped: our own
-`whitepatrick/*` images, the images that follow k3s, and Python's minor
-version. Its token is the `renovate-token` SealedSecret (brick-k8s-secrets
+`whitepatrick/*` images, the images that follow k3s, Python's version
+(wherever it's named: base images, `pyproject.toml`, `setup-python`) and
+postgres majors (a dump and restore, not a tag). Its token is the `renovate-token` SealedSecret (brick-k8s-secrets
 `renovate/`). Run it now: `kubectl -n renovate create job --from=cronjob/renovate renovate-now`.
 
 ## Images between nodes (Spegel)
