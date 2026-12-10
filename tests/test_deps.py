@@ -148,6 +148,14 @@ class FeedTest(unittest.TestCase):
         self.assertNotIn("host:brick9000", self.edges("apps/app"))
         self.assertFalse(any(e["from"].startswith("wl:kube-system/") for e in self.data["edges"]))
 
+    def test_the_sites_own_map_is_not_a_reference(self):
+        data = cluster()
+        data["configmaps"].append(obj("front-door", "deps-site", data={"topology.yaml": "addresses: [192.168.1.1]\n"}))
+        data["deployments"].append(obj("front-door", "caddy", spec={"replicas": 1, "template": {"spec": pod_spec(
+            volumes=[{"name": "deps", "projected": {"sources": [{"configMap": {"name": "deps-site"}}]}}])}}))
+        edges = feed.feed(data, TOPOLOGY_TEXT, now=0)["edges"]
+        self.assertFalse([e for e in edges if e["from"] == "wl:front-door/caddy"])
+
     def test_a_service_picks_its_workloads_and_no_edge_to_its_own(self):
         svc = {s["id"]: s for s in self.data["services"]}
         self.assertEqual(svc["monitoring/loki"]["workloads"], ["monitoring/loki"])

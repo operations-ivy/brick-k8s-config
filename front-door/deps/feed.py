@@ -85,6 +85,8 @@ ASSET_SUFFIXES = (".json", ".js", ".css", ".html", ".svg", ".txt", ".woff", ".wo
 # ConfigMaps that name things without talking to them.
 IGNORED_CONFIGMAPS = {
     "kube-system/coredns": "NodeHosts lists every node's name and address: DNS records, not traffic",
+    "front-door/deps-site": "this site's curated topology names every host and service: a map, not traffic",
+    "front-door/timeline-site": "the timeline's history mentions hosts by name: prose, not traffic",
 }
 
 Get = Callable[[str], Any]
