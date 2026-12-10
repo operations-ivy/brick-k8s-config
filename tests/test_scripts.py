@@ -379,6 +379,15 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertIn("unmanaged-devices=interface-name:wlmon*", nm)
         self.assertTrue(udev.endswith("\n") and nm.endswith("\n"))
 
+    def test_pods_get_the_routers_ipv4_dns(self):
+        live = "node-ip: 10.77.0.24\nflannel-iface: eth0\n"
+        out = join_worker.with_resolv_conf(live)
+        self.assertTrue(out.startswith(live))
+        self.assertIn(f"resolv-conf: {join_worker.POD_RESOLV}", out.splitlines())
+        self.assertEqual(join_worker.with_resolv_conf(out), out)  # idempotent
+        servers = [l.split()[1] for l in join_worker.POD_RESOLV_TEXT.splitlines() if l.startswith("nameserver")]
+        self.assertEqual(servers, ["192.168.1.1"])  # no IPv6: the cluster is IPv4 only
+
 
 def workload(kind, ns, name, claims=(), templates=False):
     w = {"kind": kind, "metadata": {"namespace": ns, "name": name},
