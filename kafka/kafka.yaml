@@ -1,7 +1,7 @@
 # The brick-kafka Kafka cluster (KRaft, no ZooKeeper), run by the Strimzi
 # operator (strimzi/, apps/strimzi.yaml) and synced by apps/kafka.yaml.
 # Clients connect to kafka-kafka-bootstrap.brick-kafka.svc: 9092 plain,
-# 9093 TLS. Off the cluster (brick9000, brick1982), brick2000.local:31090,bricktop.local:31090:
+# 9093 TLS. Off the cluster (brick9000, brick1982), bricktop.local:31090:
 # TLS, and a KafkaUser's SCRAM password (user-*.yaml).
 #
 # Three nodes, each both controller and broker, so a topic with replication
@@ -94,8 +94,8 @@ spec:
       # The LAN: for hosts outside the cluster (brick9000, brick1982), TLS
       # signed by the cluster CA (kafka-cluster-ca-cert's ca.crt) and a
       # KafkaUser's SCRAM-SHA-512 password. Clients bootstrap from
-      # brick2000.local:31090,bricktop.local:31090 (either answers while the
-      # other is down). A node port answers on every node, so every broker
+      # bricktop.local:31090 only: the other nodes are on the cable, off the
+      # LAN's mDNS (2026-12-10). A node port answers on every node, so every broker
       # is advertised (and certified) as bricktop.local, wherever its volume
       # is: bricktop is the one node that stays on the LAN (the wired
       # segment's gateway, scripts/gateway). Fixed node ports, so clients'
