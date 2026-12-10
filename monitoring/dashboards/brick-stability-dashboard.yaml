@@ -1,0 +1,464 @@
+# Grafana dashboard: the stability measures (homelab-context docs/stability.md,
+# "How we'll know"): alert-free days, alerts per day and per root event, pod
+# restarts, from the long-term brick:stability_* series in VictoriaMetrics
+# (rule group brick-stability, 90 days). Days are UTC. Opens on 14 days, the
+# review window.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brick-stability-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  brick-stability-dashboard.json: |
+    {
+      "annotations": {
+        "list": []
+      },
+      "editable": false,
+      "graphTooltip": 1,
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Alert-free days, last 7",
+          "description": "Days (UTC) with no alert firing but info, Watchdog and maintenance windows, out of the days measured (series kept since 2026-12-07). Goal: up from 0 of 6 (2026-12-08).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 0,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 3
+                  },
+                  {
+                    "color": "green",
+                    "value": 6
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "days measured"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "text"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "instant": true,
+              "legendFormat": "alert-free",
+              "expr": "sum_over_time((((count(max_over_time(brick:stability_alerts_firing:count[1d])) or vector(0)) == bool 0) and on () (count_over_time(brick:stability_alerts_sent:increase5m[1d]) > 0))[7d:1d]) or vector(0)"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "B",
+              "instant": true,
+              "legendFormat": "days measured",
+              "expr": "sum(sum_over_time((count_over_time(brick:stability_alerts_sent:increase5m[1d]) > bool 0)[7d:1d]))"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Alert kinds, last 7 days",
+          "description": "Distinct alerts (by name and severity) that fired in the last 7 days.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 6,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "count(max_over_time(brick:stability_alerts_firing:count[7d])) or vector(0)",
+              "instant": true
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Alerts sent to the bus, last 7 days",
+          "description": "What notify-bridge put on the notifications topic (after inhibition and silences).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 12,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "sum(sum_over_time(brick:stability_alerts_sent:increase5m[7d])) or vector(0)",
+              "instant": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Pod restarts, last 7 days",
+          "description": "Container restarts in every namespace.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 18,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "sum(sum_over_time(brick:stability_pod_restarts:increase5m[7d])) or vector(0)",
+              "instant": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Alerts per day",
+          "description": "Alert kinds firing each day (UTC), the root alerts among them (BrickNodeDown, BrickControlPlaneUnreachable, BrickExtraNotMounted), and alerts sent to the bus. Kinds over roots is the alerts-per-root-event measure: one root should mean one alert.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 5
+          },
+          "interval": "1d",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "decimals": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "count(max_over_time(brick:stability_alerts_firing:count[1d])) or vector(0)",
+              "legendFormat": "alert kinds firing"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "B",
+              "expr": "count(max_over_time(brick:stability_root_alerts_firing:count[1d])) or vector(0)",
+              "legendFormat": "root alerts"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "C",
+              "expr": "sum(sum_over_time(brick:stability_alerts_sent:increase5m[1d])) or vector(0)",
+              "legendFormat": "sent to the bus"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Pod restarts per day, by namespace",
+          "description": "Container restarts each day (UTC).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 14
+          },
+          "interval": "1d",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "decimals": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "sum by (namespace) (sum_over_time(brick:stability_pod_restarts:increase5m[1d]))",
+              "legendFormat": "{{namespace}}"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "table",
+          "title": "Which alerts, and for how long",
+          "description": "Each alert that fired in the dashboard's range: minutes firing (5-minute samples).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 23
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "m"
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "sortBy": [
+              {
+                "displayName": "Value",
+                "desc": true
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                }
+              }
+            }
+          ],
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "refId": "A",
+              "expr": "sort_desc(sum by (alertname, severity) (count_over_time(brick:stability_alerts_firing:count[$__range])) * 5)",
+              "instant": true,
+              "format": "table"
+            }
+          ]
+        }
+      ],
+      "refresh": "",
+      "schemaVersion": 39,
+      "tags": [
+        "brick"
+      ],
+      "time": {
+        "from": "now-14d",
+        "to": "now"
+      },
+      "timezone": "browser",
+      "title": "Brick stability",
+      "uid": "brick-stability",
+      "version": 1,
+      "links": [
+        {
+          "title": "Brick temperatures: 90 days",
+          "type": "link",
+          "url": "/d/brick-temps/brick-temps"
+        }
+      ]
+    }

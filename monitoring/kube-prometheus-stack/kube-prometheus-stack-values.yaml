@@ -466,6 +466,33 @@ additionalPrometheusRulesMap:
           - record: brick:room_temp_fahrenheit:avg5m
             labels: {sensor: presto}
             expr: avg(avg_over_time(presto_room_temperature_fahrenheit{instance="presto"}[5m]))
+  # The stability measures (homelab-context docs/stability.md, "How we'll
+  # know"), kept 90 days like the rest of brick:* for the reviews (dashboard
+  # "Brick stability", uid brick-stability). Firing counts are Prometheus'
+  # view: a symptom Alertmanager inhibits still counts here, which is what
+  # "alerts per root event" measures; what reached the bus is notify-bridge's
+  # sent counter. Not counted: what never pages (Watchdog, InfoInhibitor,
+  # maintenance windows, severity info).
+  brick-stability:
+    groups:
+      - name: brick-stability
+        interval: 5m
+        rules:
+          - record: brick:stability_alerts_firing:count
+            expr: >-
+              count by (alertname, severity) (
+                ALERTS{alertstate="firing", severity!="info",
+                       alertname!~"Watchdog|InfoInhibitor|BrickNodeInMaintenance"}
+              )
+          - record: brick:stability_root_alerts_firing:count
+            expr: >-
+              count by (alertname) (
+                ALERTS{alertstate="firing", alertname=~"BrickNodeDown|BrickControlPlaneUnreachable|BrickExtraNotMounted"}
+              )
+          - record: brick:stability_alerts_sent:increase5m
+            expr: sum(increase(notify_bridge_alerts_total{result="sent"}[5m]))
+          - record: brick:stability_pod_restarts:increase5m
+            expr: sum by (namespace) (increase(kube_pod_container_status_restarts_total[5m])) > 0
   brick-units:
     groups:
       - name: brick-units
