@@ -25,6 +25,7 @@ aren't read at all. Standard library only; run by the CronJob deps-feed
 """
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -74,9 +75,9 @@ OPTIONAL_LISTS = {
 # A service named in config: name.namespace, optionally .svc[.cluster.local],
 # then a port, a path or the end. Same-namespace short names only with a port
 # or a scheme (`http://loki:3100`): a bare word is too often something else.
-SVC_FQDN = re.compile(r"(?<![\w.-])([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)"
-                      r"(?:\.svc(?:\.cluster\.local)?)?(?=[:/\s\"',;]|$)")
-SVC_SHORT = re.compile(r"(?:://|@)([a-z0-9](?:[-a-z0-9]*[a-z0-9])?):\d{2,5}\b")
+LABEL = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"  # one DNS label
+SVC_FQDN = re.compile(rf"(?<![\w.-])({LABEL})\.({LABEL})(?:\.svc(?:\.cluster\.local)?)?(?=[:/\s\"',;]|$)")
+SVC_SHORT = re.compile(rf"(?:://|@)({LABEL}):\d{{2,5}}\b")
 IPV4 = re.compile(r"(?<![\d.])((?:\d{1,3}\.){3}\d{1,3})(?![\d.])")
 # ConfigMap keys that are served content, not configuration (a site's assets):
 # what they mention isn't a connection.
@@ -91,6 +92,12 @@ Get = Callable[[str], Any]
 
 # --- reading the API ---------------------------------------------------------
 
+def in_cluster() -> tuple[dict[str, str], ssl.SSLContext]:
+    """The ServiceAccount's auth header and the cluster's CA, for calls to KUBE."""
+    token = Path(f"{SA_DIR}/token").read_text().strip()
+    return {"Authorization": f"Bearer {token}"}, ssl.create_default_context(cafile=f"{SA_DIR}/ca.crt")
+
+
 def kube_get(api: str | None) -> Get:
     """A GET against the API: in the cluster with the ServiceAccount's token, or
     plain HTTP through `kubectl proxy` when `api` is given."""
@@ -99,11 +106,10 @@ def kube_get(api: str | None) -> Get:
             with urllib.request.urlopen(f"{api}{path}", timeout=60) as reply:
                 return json.load(reply)
         return get
-    token = Path(f"{SA_DIR}/token").read_text().strip()
-    ctx = ssl.create_default_context(cafile=f"{SA_DIR}/ca.crt")
+    auth, ctx = in_cluster()
 
     def get(path: str) -> Any:
-        req = urllib.request.Request(f"{KUBE}{path}", headers={"Authorization": f"Bearer {token}"})
+        req = urllib.request.Request(f"{KUBE}{path}", headers=auth)
         with urllib.request.urlopen(req, timeout=60, context=ctx) as reply:
             return json.load(reply)
     return get
@@ -284,6 +290,14 @@ def configmap_items(configmaps: dict[str, dict], ns: str, name: str) -> list[tup
     return [(k, v) for k, v in (cm.get("data") or {}).items() if not k.lower().endswith(ASSET_SUFFIXES)]
 
 
+@functools.cache
+def name_pattern(names: frozenset[str]) -> re.Pattern[str] | None:
+    """Whole-word match for any of the curated host names (built once per set)."""
+    if not names:
+        return None
+    return re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, sorted(names))) + r")(?![\w-])")
+
+
 def references(texts: Iterable[tuple[str, str]], ns: str, services: set[str],
                addresses: dict[str, str], domains: dict[str, str]) -> dict[str, set[str]]:
     """Target -> where it was named. Targets: `svc:<ns>/<name>` for a known
@@ -292,7 +306,7 @@ def references(texts: Iterable[tuple[str, str]], ns: str, services: set[str],
     digit-dot shape) match as whole words."""
     found: dict[str, set[str]] = {}
     names = {k: v for k, v in addresses.items() if not IPV4.fullmatch(k)}
-    name_re = re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])") if names else None
+    name_re = name_pattern(frozenset(names))
     for where, text in texts:
         for name, other_ns in SVC_FQDN.findall(text):
             if f"{other_ns}/{name}" in services:
@@ -386,6 +400,19 @@ def pv_node(pv: dict) -> str | None:
     return None
 
 
+def pv_path(pv: dict) -> str | None:
+    """Where a local or hostPath volume lives on its node."""
+    return (pv["spec"].get("local") or pv["spec"].get("hostPath") or {}).get("path")
+
+
+def pv_fields(pv: dict | None) -> dict:
+    """What a volume row says about its PV (all None without one)."""
+    if not pv:
+        return {"pv": None, "reclaim": None, "node": None, "path": None}
+    return {"pv": pv["metadata"]["name"], "reclaim": pv["spec"].get("persistentVolumeReclaimPolicy"),
+            "node": pv_node(pv), "path": pv_path(pv)}
+
+
 def volumes(data: dict[str, list[dict]], pod_list: list[dict], wls: dict[str, dict]) -> list[dict]:
     pvs = {pv["metadata"]["name"]: pv for pv in data["pvs"]}
     users: dict[str, set[str]] = {}
@@ -403,7 +430,8 @@ def volumes(data: dict[str, list[dict]], pod_list: list[dict], wls: dict[str, di
     for pvc in data["pvcs"]:
         cid = meta_ref(pvc)
         pv = pvs.get(pvc.get("spec", {}).get("volumeName") or "")
-        claimed.add(pv["metadata"]["name"] if pv else None)
+        if pv:
+            claimed.add(pv["metadata"]["name"])
         who = users.get(cid, set())
         out.append({
             "id": cid, "ns": pvc["metadata"]["namespace"], "name": pvc["metadata"]["name"],
@@ -411,10 +439,7 @@ def volumes(data: dict[str, list[dict]], pod_list: list[dict], wls: dict[str, di
             "size": int(quantity((pvc.get("status", {}).get("capacity") or {}).get("storage")
                                  or pvc["spec"].get("resources", {}).get("requests", {}).get("storage"))),
             "class": pvc["spec"].get("storageClassName"),
-            "pv": pv["metadata"]["name"] if pv else None,
-            "reclaim": pv["spec"].get("persistentVolumeReclaimPolicy") if pv else None,
-            "node": pv_node(pv) if pv else None,
-            "path": ((pv["spec"].get("local") or pv["spec"].get("hostPath") or {}).get("path")) if pv else None,
+            **pv_fields(pv),
             "workloads": sorted({pod_wl.get(u, u.removeprefix("workload:")) for u in who}),
             "pods": sorted(u for u in who if not u.startswith("workload:")),
         })
@@ -423,9 +448,7 @@ def volumes(data: dict[str, list[dict]], pod_list: list[dict], wls: dict[str, di
             out.append({"id": f"pv/{pv['metadata']['name']}", "ns": None, "name": pv["metadata"]["name"],
                         "phase": pv.get("status", {}).get("phase"),
                         "size": int(quantity(pv["spec"].get("capacity", {}).get("storage"))),
-                        "class": pv["spec"].get("storageClassName"), "pv": pv["metadata"]["name"],
-                        "reclaim": pv["spec"].get("persistentVolumeReclaimPolicy"), "node": pv_node(pv),
-                        "path": (pv["spec"].get("local") or pv["spec"].get("hostPath") or {}).get("path"),
+                        "class": pv["spec"].get("storageClassName"), **pv_fields(pv),
                         "workloads": [], "pods": []})
     return out
 
@@ -491,8 +514,8 @@ def feed(data: dict[str, list[dict]], topology_text: str = "", now: float | None
                 continue  # its own service
             edges.append({"from": f"wl:{w['id']}", "to": target, "kind": "config", "where": sorted(where)})
         w["app"] = owned.get(f"{w['kind']}:{w['id']}") or owned.get(f"Kafka:{w['id']}")
-        for p in ("_spec", "labels"):
-            w.pop(p)
+        for internal in ("_spec", "labels"):
+            w.pop(internal)
     for s in svc_list:
         s["app"] = owned.get(f"Service:{s['id']}")
     return {
@@ -565,15 +588,14 @@ def from_prometheus(query: Callable[[str], list[dict]] = prom_query) -> dict:
 
 def kube_write(text: str) -> None:
     """Create or replace the ConfigMap Caddy serves cluster.json from."""
-    token = Path(f"{SA_DIR}/token").read_text().strip()
-    ctx = ssl.create_default_context(cafile=f"{SA_DIR}/ca.crt")
+    auth, ctx = in_cluster()
     body = {"apiVersion": "v1", "kind": "ConfigMap",
             "metadata": {"name": CONFIGMAP, "namespace": NAMESPACE, "labels": {"app.kubernetes.io/name": "deps-feed"}},
             "data": {"cluster.json": text}}
     base = f"/api/v1/namespaces/{NAMESPACE}/configmaps"
     for method, path in (("PUT", f"{base}/{CONFIGMAP}"), ("POST", base)):
         req = urllib.request.Request(f"{KUBE}{path}", method=method, data=json.dumps(body).encode(),
-                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+                                     headers={**auth, "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=30, context=ctx):
                 return
@@ -599,7 +621,7 @@ def push_metrics(data: dict | None, size: int = 0) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--stdout", action="store_true", help="print cluster.json instead of writing the ConfigMap")
     parser.add_argument("--api", help="the API's address without auth, e.g. kubectl proxy's http://127.0.0.1:8001")
     parser.add_argument("--topology", type=Path, default=TOPOLOGY, help="the curated topology.yaml")

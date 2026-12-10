@@ -3,6 +3,7 @@ topology, the generated ConfigMaps and their wiring into Caddy:
     python3 -m unittest discover -s tests -v
 """
 
+import graphlib
 import importlib.util
 import json
 import re
@@ -24,8 +25,8 @@ TOPOLOGY_TEXT = (DEPS / "topology.yaml").read_text()
 TOPOLOGY = yaml.safe_load(TOPOLOGY_TEXT)
 
 
-def obj(kind_ns: str, name: str, **extra) -> dict:
-    meta = {"name": name, **({"namespace": kind_ns} if kind_ns else {}), **extra.pop("meta", {})}
+def obj(namespace: str | None, name: str, **extra) -> dict:
+    meta = {"name": name, **({"namespace": namespace} if namespace else {}), **extra.pop("meta", {})}
     return {"metadata": meta, **extra}
 
 
@@ -33,6 +34,17 @@ def pod_spec(env=None, volumes=None, containers=None) -> dict:
     return {"containers": containers or [{"name": "c", "image": "img:1", "env": env or [],
                                           "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}}}],
             "volumes": volumes or []}
+
+
+def has_cycle(hops: list[dict]) -> bool:
+    graph: dict[str, set[str]] = {}
+    for hop in hops:
+        graph.setdefault(hop["to"], set()).add(hop["from"])
+    try:
+        graphlib.TopologicalSorter(graph).prepare()
+    except graphlib.CycleError:
+        return True
+    return False
 
 
 def cluster() -> dict:
@@ -235,22 +247,8 @@ class TopologyTest(unittest.TestCase):
     def test_no_flow_loops(self):
         # A Sankey diagram can't draw a cycle: a reply goes in its hop's note.
         for f in TOPOLOGY["flows"]:
-            graph: dict[str, set[str]] = {}
-            for hop in f["hops"]:
-                graph.setdefault(hop["from"], set()).add(hop["to"])
-            state: dict[str, int] = {}
-
-            def loops(n: str) -> bool:
-                if state.get(n) == 1:
-                    return True
-                if state.get(n) == 2:
-                    return False
-                state[n] = 1
-                found = any(loops(m) for m in graph.get(n, ()))
-                state[n] = 2
-                return found
             with self.subTest(f["id"]):
-                self.assertFalse(any(loops(n) for n in list(graph)))
+                self.assertFalse(has_cycle(f["hops"]))
 
     def test_no_private_repos_or_secrets_named(self):
         for private in ("brick-k8s-secrets", "homelab/"):
@@ -280,7 +278,7 @@ class WiringTest(unittest.TestCase):
 
     def test_the_page_loads_only_its_own_files(self):
         html = (DEPS / "index.html").read_text()
-        served = {Path(f).name for files in (["index.html", "deps.js", "topology.yaml"],) for f in files} | {p.name for p in (DEPS / "vendor").iterdir()}
+        served = {"index.html", "deps.js", "topology.yaml"} | {p.name for p in (DEPS / "vendor").iterdir()}
         for src in re.findall(r'(?:src|href)="([^"#]+)"', html):
             with self.subTest(src):
                 self.assertFalse(src.startswith(("http:", "https:", "//")), "no outside requests")
@@ -294,8 +292,9 @@ class WiringTest(unittest.TestCase):
             self.assertNotIn("secrets", rule["resources"])
             self.assertEqual(rule["verbs"], ["list"])
         cron = next(d for d in docs if d["kind"] == "CronJob")
-        mounts = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["volumes"]
-        self.assertIn({"key": "topology.yaml", "path": "topology.yaml"}, mounts[1]["configMap"]["items"])
+        volumes = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["volumes"]
+        site = next(v for v in volumes if v["name"] == "site")
+        self.assertIn({"key": "topology.yaml", "path": "topology.yaml"}, site["configMap"]["items"])
 
 
 if __name__ == "__main__":

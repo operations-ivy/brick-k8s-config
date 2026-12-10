@@ -46,9 +46,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 # Not Kubernetes manifests: Helm values, the validate config, BuildKit config,
-# the timeline's curated history, k3s's registries.yaml (host config), and
+# the timeline's curated history, deps' topology, k3s's registries.yaml (host config), and
 # anything under .github/ (the CI workflows).
-NOT_MANIFESTS = {"validate.yaml", "timeline-history.yaml", "registries.yaml"}
+NOT_MANIFESTS = {"validate.yaml", "timeline-history.yaml", "topology.yaml", "registries.yaml"}
 
 
 CONTROL_ROLE = "node-role.kubernetes.io/control-plane"
