@@ -1,0 +1,114 @@
+# Long-term history for a handful of series (2026-12-09: the user wanted
+# two weeks of brick9000's temperatures after adding its fan, and Prometheus
+# keeps 72h). Prometheus records `brick:*` series every 5 minutes
+# (additionalPrometheusRulesMap brick-long-term) and remote-writes only those
+# here (prometheusSpec.remoteWrite); Grafana reads them as the
+# "VictoriaMetrics" datasource (uid victoriametrics). A few dozen series:
+# kilobytes a day, so 90 days costs nothing.
+#
+# Single-node VictoriaMetrics, on brick2000's NVMe beside Prometheus
+# (chuck.io/storage-node, as every PV). To keep a new series longer, add a
+# `brick:` recording rule; nothing changes here.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: victoriametrics-data
+  namespace: monitoring
+  annotations:
+    # Argo CD never prunes or deletes the history (brick-k8s-config#42).
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: victoriametrics
+spec:
+  replicas: 1
+  # One writer per data directory.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: victoriametrics
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: victoriametrics
+    spec:
+      nodeSelector:
+        chuck.io/storage-node: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      containers:
+        - name: victoriametrics
+          image: victoriametrics/victoria-metrics:v1.158.0
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=90d
+            - -httpListenAddr=:8428
+            # Less RAM for caches: this holds a few dozen series.
+            - -memory.allowedPercent=40
+          ports:
+            - {name: http, containerPort: 8428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            failureThreshold: 4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - {name: data, mountPath: /storage}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: victoriametrics-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: victoriametrics
+spec:
+  selector:
+    app.kubernetes.io/name: victoriametrics
+  ports:
+    - {name: http, port: 8428, targetPort: http}
+---
+# Its own /metrics (ingestion, disk), so TargetDown says when it's gone.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: victoriametrics
+  endpoints:
+    - port: http
+      interval: 60s

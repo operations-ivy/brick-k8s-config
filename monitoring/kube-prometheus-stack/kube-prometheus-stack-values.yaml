@@ -179,6 +179,17 @@ grafana:
           spanEndTimeShift: "5m"
           customQuery: true
           query: '{namespace=~".+"} |= "$${__trace.traceId}"'
+    # Long-term `brick:*` series (monitoring/victoriametrics.yaml): 90 days
+    # of what Prometheus records in brick-long-term, beyond its own 72h.
+    - name: VictoriaMetrics
+      uid: victoriametrics
+      type: prometheus
+      access: proxy
+      url: http://victoriametrics.monitoring.svc.cluster.local:8428
+      isDefault: false
+      editable: false
+      jsonData:
+        timeInterval: 5m
 
 kubeControllerManager:
   enabled: false
@@ -340,6 +351,14 @@ prometheus:
         static_configs:
           - targets: ["lidlesseye:9998"]
             labels: {instance: lidlesseye, node: lidlesseye}
+    # Only the brick-long-term recordings go to VictoriaMetrics (90 days,
+    # monitoring/victoriametrics.yaml); everything else stays here for 72h.
+    remoteWrite:
+      - url: http://victoriametrics.monitoring.svc.cluster.local:8428/api/v1/write
+        writeRelabelConfigs:
+          - sourceLabels: [__name__]
+            regex: "brick:.+"
+            action: keep
     # brick69 goes wardriving, out of reach for hours: a Prometheus agent on it
     # keeps scraping and remote-writes the backlog once it's home (wigle-sync's
     # pi/setup-metrics.sh), through prometheus.brick.nozdormu.cloud. The
@@ -408,6 +427,28 @@ defaultRules:
 # Our own alert rules. brick9000's board shows the same problems directly
 # (brick-cicd-config, brick_status/units.py); these are for Alertmanager.
 additionalPrometheusRulesMap:
+  # Series kept for 90 days in VictoriaMetrics (Prometheus remote-writes
+  # every `brick:*` series there; monitoring/victoriametrics.yaml), one
+  # sample per 5 minutes. Hosts by name (node_uname_info), since the
+  # cluster's node-exporters are IP:port instances. CPU temperature is the
+  # Pis' thermal_zone0 and bricktop's coretemp, as in brick-temperature.
+  brick-long-term:
+    groups:
+      - name: brick-long-term
+        interval: 5m
+        rules:
+          - record: brick:cpu_temp_celsius:avg5m
+            expr: >-
+              max by (nodename) (
+                avg_over_time(node_hwmon_temp_celsius{chip=~"thermal_thermal_zone0|platform_coretemp_0"}[5m])
+                * on (instance, job) group_left (nodename) node_uname_info
+              )
+          - record: brick:cpu_temp_celsius:max5m
+            expr: >-
+              max by (nodename) (
+                max_over_time(node_hwmon_temp_celsius{chip=~"thermal_thermal_zone0|platform_coretemp_0"}[5m])
+                * on (instance, job) group_left (nodename) node_uname_info
+              )
   brick-units:
     groups:
       - name: brick-units
