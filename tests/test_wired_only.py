@@ -15,7 +15,7 @@ loader.exec_module(wo)
 
 class ReadTest(unittest.TestCase):
     def test_wired_is_the_device_and_its_address_on_the_switch(self):
-        self.assertEqual(wo.wired("eth0\n10.77.0.24/24\n"), ("eth0", "10.77.0.24"))
+        self.assertEqual(wo.wired("eth0\n10.77.0.24/24\n"), wo.Link("eth0", "10.77.0.24"))
 
     def test_not_on_the_switch_or_not_up_is_none(self):
         self.assertIsNone(wo.wired("eth0\n192.168.1.183/24\n"))
@@ -32,13 +32,13 @@ class ReadTest(unittest.TestCase):
 
 class SetTest(unittest.TestCase):
     def test_on_routes_through_the_gateway_behind_wifi(self):
-        args = dict(zip(*[iter(wo.modify_args(True))] * 2))
+        args = wo.modify_args(True)
         self.assertEqual(args["ipv4.gateway"], wo.GATEWAY)
         self.assertEqual(args["ipv4.never-default"], "no")
         self.assertGreater(int(args["ipv4.route-metric"]), 600)  # Wi-Fi wins when its radio is on
 
     def test_off_is_never_default_again(self):
-        args = dict(zip(*[iter(wo.modify_args(False))] * 2))
+        args = wo.modify_args(False)
         self.assertEqual(args["ipv4.never-default"], "yes")
         self.assertEqual(args["ipv4.gateway"], "")
 
