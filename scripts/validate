@@ -128,6 +128,8 @@ def argo_charts() -> dict[str, dict]:
             if not doc or doc.get("kind") != "Application":
                 continue
             spec = doc["spec"]
+            # An Application has one `source` or a list of `sources` (a chart
+            # plus this repo's values); only a chart source counts.
             for src in spec.get("sources") or [spec.get("source") or {}]:
                 if src.get("chart"):
                     charts[doc["metadata"]["name"]] = src
@@ -143,30 +145,36 @@ def pull_command(src: dict) -> list[str]:
     return ["helm", "pull", f"oci://{repo.removeprefix('oci://')}/{chart}", "--version", version]
 
 
+def check_release(r: dict, src: dict, tmp: Path, freeform: set[str]) -> list[str]:
+    """Pull one release's chart, render it with its values, and flag values
+    keys the chart doesn't have."""
+    name, values = r["name"], ROOT / r["values"]
+    chart, version = src["chart"], src["targetRevision"]
+    dest = tmp / name
+    pulled = run([*pull_command(src), "--untar", "--untardir", str(dest)])
+    if pulled.returncode:
+        return [f"{name}: can't pull {chart} {version}: {pulled.stderr.strip()}"]
+    errors = []
+    chart_dir = next(dest.iterdir())
+    rendered = run(["helm", "template", name, str(chart_dir), "-n", r["namespace"], "-f", str(values)])
+    if rendered.returncode:
+        errors.append(f"{name}: helm template fails: {rendered.stderr.strip()[:400]}")
+    ours = yaml.safe_load(values.read_text()) or {}
+    for key in unknown_keys(ours, chart_defaults(chart_dir), freeform):
+        errors.append(f"{name}: {r['values']}: '{key}' isn't a {chart} {version} value, so Helm ignores it")
+    return errors
+
+
 def check_releases(config: dict) -> list[str]:
     errors = []
     freeform = set(config.get("freeform") or [])
     charts = argo_charts()
     with tempfile.TemporaryDirectory() as tmp:
         for r in config["releases"]:
-            name, values = r["name"], ROOT / r["values"]
-            src = charts.get(name)
-            if not src:
-                errors.append(f"{name}: no Argo CD Application of that name with a Helm chart in argocd/apps/")
-                continue
-            chart, version = src["chart"], src["targetRevision"]
-            dest = Path(tmp) / name
-            pulled = run([*pull_command(src), "--untar", "--untardir", str(dest)])
-            if pulled.returncode:
-                errors.append(f"{name}: can't pull {chart} {version}: {pulled.stderr.strip()}")
-                continue
-            chart_dir = next(dest.iterdir())
-            rendered = run(["helm", "template", name, str(chart_dir), "-n", r["namespace"], "-f", str(values)])
-            if rendered.returncode:
-                errors.append(f"{name}: helm template fails: {rendered.stderr.strip()[:400]}")
-            ours = yaml.safe_load(values.read_text()) or {}
-            for key in unknown_keys(ours, chart_defaults(chart_dir), freeform):
-                errors.append(f"{name}: {r['values']}: '{key}' isn't a {chart} {version} value, so Helm ignores it")
+            if src := charts.get(r["name"]):
+                errors += check_release(r, src, Path(tmp), freeform)
+            else:
+                errors.append(f"{r['name']}: no Argo CD Application of that name with a Helm chart in argocd/apps/")
     return errors
 
 

@@ -188,7 +188,8 @@ class ValidateTests(unittest.TestCase):
         config = yaml.safe_load((validate.ROOT / "validate.yaml").read_text())
         charts = validate.argo_charts()
         for r in config["releases"]:
-            self.assertIn("targetRevision", charts.get(r["name"], {}), r["name"])
+            with self.subTest(r["name"]):
+                self.assertIn("targetRevision", charts.get(r["name"], {}), "no Argo CD app pinning its chart")
 
     def test_roleless_nodes(self):
         def node(name, *roles):
