@@ -29,7 +29,11 @@
 # cable, bricktop and bricktop's Wi-Fi at once). After 12 failed checks
 # (3 minutes) with the radio off, it turns the radio on and connects; once
 # the cable has answered 20 checks in a row (5 minutes) with the radio on,
-# it turns it off again. No driver reloads in this mode. Every event goes to its log
+# it turns it off again. No driver reloads in this mode. "The radio" is
+# wlan0's own (its phy's rfkill soft switch), never `nmcli radio wifi`,
+# which blocks every Wi-Fi device: brick666's monitor dongle (wlmon0,
+# overwatch's capture) stays on. A node turned off the old way (nmcli
+# radio wifi off) gets NetworkManager's switch back on when it falls back. Every event goes to its log
 # (Loki: {namespace="kube-system", container="wifi-watchdog"}).
 #
 # It runs in the host's namespaces (nsenter into PID 1), with the host's ip,
@@ -81,6 +85,7 @@ spec:
               WIRED_IFACE=${WIRED_IFACE:-eth0}
               WIRED_TARGET=${WIRED_TARGET:-192.168.1.1}
               RECOVER_CHECKS=${RECOVER_CHECKS:-20}
+              WIFI_RFKILL=${WIFI_RFKILL:-}  # wlan0's rfkill soft switch; found when empty
 
               log() { echo "wifi-watchdog: $*"; }
 
@@ -132,7 +137,29 @@ spec:
               wired_healthy() {
                   ping -q -c 3 -W 2 -I "$WIRED_IFACE" "$WIRED_TARGET" >/dev/null 2>&1
               }
-              radio_on() { [[ $(nmcli radio wifi 2>/dev/null) == enabled ]]; }
+              # wlan0's own radio: its phy's rfkill soft switch (1 blocked).
+              # Sets soft to the switch's file (empty: none). Kubernetes would
+              # read dollar-paren-name in this script as a variable: no such calls.
+              rfkill_soft() {
+                  local f
+                  soft=$WIFI_RFKILL
+                  [[ -n $soft ]] && return
+                  for f in /sys/class/net/"$IFACE"/phy80211/rfkill*/soft; do [[ -e $f ]] && soft=$f && return; done
+              }
+              radio_on() {
+                  rfkill_soft
+                  [[ -n $soft && $(cat "$soft") == 0 && $(nmcli radio wifi 2>/dev/null) == enabled ]]
+              }
+              radio() {  # radio on|off: wlan0's alone
+                  rfkill_soft
+                  [[ -n $soft ]] || { log "no rfkill switch for $IFACE"; return 1; }
+                  if [[ $1 == on ]]; then
+                      [[ $(nmcli radio wifi 2>/dev/null) == enabled ]] || nmcli radio wifi on || log "nmcli radio wifi on failed"
+                      echo 0 > "$soft"
+                  else
+                      echo 1 > "$soft"
+                  fi
+              }
               # One check on the cable: fall back to Wi-Fi, or come back.
               wired_check() {
                   if wired_healthy; then
@@ -142,7 +169,7 @@ spec:
                           good=$((good + 1))
                           if (( good >= RECOVER_CHECKS )); then
                               log "the cable has answered $good checks: Wi-Fi off, back on the cable"
-                              nmcli radio wifi off || log "nmcli radio wifi off failed"
+                              radio off || log "couldn't turn $IFACE's radio off"
                               good=0
                           fi
                       fi
@@ -152,7 +179,7 @@ spec:
                       down=1
                       if (( fails >= FAILS_BEFORE_RELOAD )) && ! radio_on; then
                           log "falling back to Wi-Fi after $fails failed checks"
-                          nmcli radio wifi on || log "nmcli radio wifi on failed"
+                          radio on || log "couldn't turn $IFACE's radio on"
                           connect
                           fails=0
                       fi

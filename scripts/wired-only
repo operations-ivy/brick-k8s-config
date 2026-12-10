@@ -22,7 +22,10 @@ skipped when done, so it's safe to re-run:
    in place, so the link and k3s stay up
 3. the router and the internet answer through the cable
 4. WIRED_MARK written: wifi-watchdog then treats Wi-Fi as the fallback
-5. the Wi-Fi radio off (detached: the SSH session over Wi-Fi drops)
+5. wlan0's radio off (its phy's rfkill soft switch, detached: the SSH
+   session over Wi-Fi drops). Never `nmcli radio wifi off`, which blocks
+   every Wi-Fi device, brick666's monitor dongle (overwatch) included; a
+   node turned off that way gets NetworkManager's switch back on first
 6. check over the wired address: SSH answers, the default route is the
    cable, names resolve
 
@@ -50,6 +53,9 @@ GATEWAY_HOST = "bricktop"
 ROUTER = "192.168.1.1"
 WIRED_METRIC = 700
 WIRED_MARK = PurePosixPath("/etc/brick/wired-only")
+WIFI_IFACE = "wlan0"
+# wlan0's own radio (1 blocked); wifi-watchdog switches the same one.
+RFKILL_SOFT = f"/sys/class/net/{WIFI_IFACE}/phy80211/rfkill*/soft"
 CHECK_TIMEOUT = 90  # seconds for the node to answer over the cable, Wi-Fi off
 CHECK_EVERY = 5
 
@@ -117,6 +123,14 @@ def modify_args(on: bool) -> dict[str, str]:
     return {"ipv4.never-default": "yes", "ipv4.gateway": "", "ipv4.route-metric": "-1", "ipv4.dns": ""}
 
 
+def radio_cmd(on: bool) -> str:
+    """Switch wlan0's radio alone, detached (the SSH session may be on it).
+    NetworkManager's own switch goes on first: a node turned off with
+    `nmcli radio wifi off` has every radio blocked."""
+    script = f"sleep 2; nmcli radio wifi on; for f in {RFKILL_SOFT}; do echo {0 if on else 1} > $f; done"
+    return f"sudo systemd-run --unit=wired-only-radio --collect sh -c {shlex.quote(script)}"
+
+
 def modify(host: str, device: str, on: bool) -> None:
     args = " ".join(f"{k} {shlex.quote(v)}" for k, v in modify_args(on).items())
     ssh(host, f"sudo nmcli connection modify {WIRED_CONNECTION} {args} && sudo nmcli device reapply {shlex.quote(device)}")
@@ -127,9 +141,9 @@ def wait_for_wired(host: str, link: Link) -> None:
     deadline = time.monotonic() + CHECK_TIMEOUT
     out = None
     while time.monotonic() < deadline:
-        out = run(ssh_cmd(link.address, "ip -o -4 route show default; nmcli radio wifi; getent hosts github.com",
-                          key_of=host))
-        if out.returncode == 0 and default_device(out.stdout) == link.device and "disabled" in out.stdout:
+        out = run(ssh_cmd(link.address, f"ip -o -4 route show default; echo soft=$(cat {RFKILL_SOFT}); "
+                          "getent hosts github.com", key_of=host))
+        if out.returncode == 0 and default_device(out.stdout) == link.device and "soft=1" in out.stdout.splitlines():
             return
         time.sleep(CHECK_EVERY)
     detail = (out.stderr.strip() or out.stdout.strip()) if out else ""
@@ -162,8 +176,8 @@ def move(host: str, dry: bool, say: Say) -> None:
     say("4. the mark")
     ssh(host, f"sudo mkdir -p {WIRED_MARK.parent} && sudo touch {WIRED_MARK}")
 
-    say("5. Wi-Fi off (this SSH session goes with it)")
-    ssh(host, "sudo systemd-run --unit=wired-only-radio --collect sh -c 'sleep 2; nmcli radio wifi off'")
+    say(f"5. {WIFI_IFACE}'s radio off (this SSH session goes with it)")
+    ssh(host, radio_cmd(on=False))
 
     say(f"6. check over {link.address}")
     wait_for_wired(host, link)
@@ -179,7 +193,8 @@ def undo(host: str, dry: bool, say: Say) -> None:
     if dry:
         say(f"  dry run: would turn {host}'s Wi-Fi on, remove {WIRED_MARK}, make {WIRED_CONNECTION} never-default")
         return
-    ssh(host, f"sudo rm -f {WIRED_MARK} && sudo nmcli radio wifi on")
+    ssh(host, f"sudo rm -f {WIRED_MARK}")
+    ssh(host, radio_cmd(on=True))
     ssh(host, "for i in $(seq 1 30); do ip -o -4 route show default | grep -q wlan0 && exit 0; sleep 2; done; exit 1")
     modify(host, link.device, on=False)
     say(f"  {host}: Wi-Fi is the way out again")

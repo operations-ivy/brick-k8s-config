@@ -58,8 +58,10 @@ def script() -> str:
 
 def run(ping_results: list[int], checks: int, holders: tuple[str, ...] = ("brcmfmac_cyw",),
         no_route: bool = False, active: str = "", up_fails: tuple[str, ...] = (),
-        wired: bool = False, radio: str = "enabled") -> tuple[list[str], str]:
-    """Run the script for `checks` checks; return the modprobe and nmcli calls and its log."""
+        wired: bool = False, radio: str = "enabled", soft: str = "0") -> tuple[list[str], str]:
+    """Run the script for `checks` checks; return the modprobe and nmcli calls and its log.
+    `radio` is NetworkManager's global switch, `soft` wlan0's own rfkill switch (1 blocked);
+    on the cable, the last call is that switch's state at the end ("soft=0" or "soft=1")."""
     with tempfile.TemporaryDirectory() as tmp:
         fake = Path(tmp)
         for name, body in (("ip", FAKE_IP), ("ping", FAKE_PING), ("modprobe", FAKE_MODPROBE),
@@ -74,15 +76,19 @@ def run(ping_results: list[int], checks: int, holders: tuple[str, ...] = ("brcmf
         if no_route:
             (fake / "no-route").touch()
         (fake / "radio").write_text(radio + "\n")
+        (fake / "soft").write_text(soft + "\n")
         if wired:
             (fake / "wired-only").touch()
         for h in holders:
             (fake / "modules" / "brcmfmac" / "holders" / h).mkdir(parents=True)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", FAKE=str(fake),
-                   MODULES=str(fake / "modules"), CHECKS=str(checks), WIRED_MARK=str(fake / "wired-only"))
+                   MODULES=str(fake / "modules"), CHECKS=str(checks), WIRED_MARK=str(fake / "wired-only"),
+                   WIFI_RFKILL=str(fake / "soft"))
         result = subprocess.run(["bash", "-c", script()], capture_output=True, text=True, env=env, timeout=30)
         log_file = fake / "calls.log"
         calls = log_file.read_text().splitlines() if log_file.exists() else []
+        if wired:
+            calls.append(f"soft={(fake / 'soft').read_text().strip()}")
     return calls, result.stdout + result.stderr
 
 
@@ -176,31 +182,39 @@ class WatchdogManifestTest(unittest.TestCase):
 
 
 class WiredTest(unittest.TestCase):
-    """On the cable: Wi-Fi is the fallback, not the thing to heal."""
+    """On the cable: Wi-Fi is the fallback, not the thing to heal. Only wlan0's
+    own radio is switched (brick666's monitor dongle stays on)."""
 
     def test_three_minutes_without_the_cable_turn_wifi_on_and_connect(self):
-        calls, log = run([1] * 12, checks=12, wired=True, radio="disabled")
-        self.assertEqual(calls[0], "nmcli radio wifi on")
+        calls, log = run([1] * 12, checks=12, wired=True, soft="1")
         self.assertIn("nmcli up other", calls)
-        self.assertFalse([c for c in calls if c.startswith("modprobe")])
+        self.assertEqual(calls[-1], "soft=0")
+        self.assertFalse([c for c in calls if c.startswith(("modprobe", "nmcli radio"))])
         self.assertIn("falling back to Wi-Fi", log)
 
+    def test_a_node_turned_off_the_old_way_gets_networkmanagers_switch_back(self):
+        calls, _ = run([1] * 12, checks=12, wired=True, radio="disabled", soft="1")
+        self.assertEqual(calls[0], "nmcli radio wifi on")
+        self.assertEqual(calls[-1], "soft=0")
+
     def test_less_than_that_changes_nothing(self):
-        calls, _ = run([1] * 11, checks=11, wired=True, radio="disabled")
-        self.assertEqual(calls, [])
+        calls, _ = run([1] * 11, checks=11, wired=True, soft="1")
+        self.assertEqual(calls, ["soft=1"])
 
     def test_five_good_minutes_turn_wifi_off_again(self):
-        calls, log = run([0] * 20, checks=20, wired=True, radio="enabled")
-        self.assertEqual(calls, ["nmcli radio wifi off"])
+        calls, log = run([0] * 20, checks=20, wired=True, soft="0")
+        self.assertEqual(calls, ["soft=1"])  # wlan0's alone, never nmcli radio wifi off
         self.assertIn("back on the cable", log)
 
     def test_a_good_cable_with_wifi_off_is_left_alone(self):
-        calls, _ = run([0] * 30, checks=30, wired=True, radio="disabled")
-        self.assertEqual(calls, [])
+        for radio in ("enabled", "disabled"):  # off its own way, or the old way
+            with self.subTest(radio=radio):
+                calls, _ = run([0] * 30, checks=30, wired=True, radio=radio, soft="1")
+                self.assertEqual(calls, ["soft=1"])
 
     def test_one_failure_resets_the_good_streak(self):
-        calls, _ = run([0] * 19 + [1] + [0] * 19, checks=39, wired=True, radio="enabled")
-        self.assertEqual(calls, [])
+        calls, _ = run([0] * 19 + [1] + [0] * 19, checks=39, wired=True, soft="0")
+        self.assertEqual(calls, ["soft=0"])
 
 
 if __name__ == "__main__":
