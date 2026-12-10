@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Move a local-path volume, and so the app on it, to another node.
+
+    scripts/move-volume <namespace>/<pvc> <node> --dry-run   # the plan, nothing changed
+    scripts/move-volume <namespace>/<pvc> <node>
+
+local-path volumes are a folder on one node's disk, pinned to that node, and
+the pin (the PV's nodeAffinity) can't be edited. So (the plan agreed
+2026-12-05, for brick666; brick420 took its place 2026-12-10):
+
+1. preflight: the PVC is bound to a local-path PV on another node; the
+   target node is Ready and matches the app's nodeSelector; SSH and sudo
+   work on both hosts; the app (a Deployment, a StatefulSet, or a
+   StatefulSet run by a Prometheus) and its Argo CD Application are found
+2. Argo CD paused: `root` first (it would put the app's sync policy back),
+   then the app; both are always resumed at the end, even after a failure
+3. the app stopped (replicas 0) and its pods gone
+4. the folder copied, same path, source -> target (tar over SSH through
+   this workstation; ownership and modes kept), then compared: file count
+   and bytes. The source keeps its copy
+5. rebound: the old PV set to Retain (so deleting it never deletes the
+   data), the PVC and PV deleted, the PV re-created with the same name,
+   path and annotations but pinned to the target, the PVC re-created bound
+   to it. Both old manifests are saved to --backup first
+6. the app started again (its replicas as before), Ready on the target
+7. Argo CD resumed (the app, then root); a sync puts everything else back.
+   A failure before step 5 starts the app again on its old volume
+
+Afterwards the source's folder is a stale copy: delete it by hand once the
+app has proven itself. Exits 1 if any step fails, saying where it stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import shlex
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+USER = "zaphod"
+STORAGE_CLASS = "local-path"
+ROOT_APP = "root"
+TRACKING = "argocd.argoproj.io/tracking-id"
+BIND_ANNOTATIONS = ("pv.kubernetes.io/bind-completed", "pv.kubernetes.io/bound-by-controller")
+PROMETHEUS = "Prometheus"  # a StatefulSet the Prometheus operator owns: scale the Prometheus
+
+Say = Callable[[str], None]
+
+
+class Step(Exception):
+    """A step that failed; the message says why."""
+
+
+@dataclass
+class App:
+    """What stops and starts: a Deployment, StatefulSet or Prometheus."""
+    kind: str
+    name: str
+    replicas: int
+    argo: str | None  # its Argo CD Application
+
+
+def run(cmd: list[str], stdin: str | None = None) -> str:
+    out = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
+    if out.returncode:
+        raise Step(f"{shlex.join(cmd)[:120]}: {out.stderr.strip() or out.stdout.strip()}")
+    return out.stdout
+
+
+def kubectl(*args: str, stdin: str | None = None) -> str:
+    return run(["kubectl", *args], stdin=stdin)
+
+
+def kjson(*args: str) -> dict:
+    return json.loads(kubectl(*args, "-o", "json"))
+
+
+def ssh_cmd(host: str, command: str) -> list[str]:
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"{USER}@{host}", command]
+
+
+def ssh(host: str, command: str) -> str:
+    return run(ssh_cmd(host, command))
+
+
+# Pure parts (tests/test_move_volume.py).
+
+def pv_node(pv: dict) -> str | None:
+    """The node a local-path PV is pinned to."""
+    terms = pv["spec"].get("nodeAffinity", {}).get("required", {}).get("nodeSelectorTerms", [])
+    for term in terms:
+        for expr in term.get("matchExpressions", []):
+            if expr.get("key") == "kubernetes.io/hostname" and expr.get("values"):
+                return expr["values"][0]
+    return None
+
+
+def pv_path(pv: dict) -> str:
+    spec = pv["spec"]
+    path = spec.get("hostPath", {}).get("path") or spec.get("local", {}).get("path")
+    if not path:
+        raise Step(f"PV {pv['metadata']['name']} has no hostPath or local path")
+    return path
+
+
+def moved_pv(pv: dict, node: str) -> dict:
+    """The same PV, pinned to node, ready to bind its old claim again."""
+    meta = pv["metadata"]
+    claim = pv["spec"]["claimRef"]
+    spec = copy.deepcopy(pv["spec"])
+    spec["claimRef"] = {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                        "namespace": claim["namespace"], "name": claim["name"]}
+    spec["nodeAffinity"] = {"required": {"nodeSelectorTerms": [{"matchExpressions": [
+        {"key": "kubernetes.io/hostname", "operator": "In", "values": [node]}]}]}}
+    annotations = {k: v for k, v in meta.get("annotations", {}).items() if k not in BIND_ANNOTATIONS}
+    return {"apiVersion": "v1", "kind": "PersistentVolume",
+            "metadata": {"name": meta["name"], "labels": meta.get("labels", {}), "annotations": annotations},
+            "spec": spec}
+
+
+def moved_pvc(pvc: dict) -> dict:
+    """The same claim, bound straight to its volume (re-created by moved_pv)."""
+    meta = pvc["metadata"]
+    annotations = {k: v for k, v in meta.get("annotations", {}).items()
+                   if k not in BIND_ANNOTATIONS and not k.startswith("volume.")}
+    spec = {k: pvc["spec"][k] for k in ("accessModes", "resources", "storageClassName", "volumeMode")
+            if k in pvc["spec"]}
+    spec["volumeName"] = pvc["spec"]["volumeName"]
+    return {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {"name": meta["name"], "namespace": meta["namespace"],
+                         "labels": meta.get("labels", {}), "annotations": annotations},
+            "spec": spec}
+
+
+def selector_fits(selector: dict[str, str], labels: dict[str, str]) -> list[str]:
+    """The app's nodeSelector entries the node's labels don't meet."""
+    return [f"{k}={v}" for k, v in selector.items() if labels.get(k) != v]
+
+
+def argo_app(obj: dict) -> str | None:
+    """The Argo CD Application that manages obj, from its tracking id."""
+    tracking = obj["metadata"].get("annotations", {}).get(TRACKING, "")
+    return tracking.split(":", 1)[0] or None
+
+
+# Steps.
+
+def users(namespace: str, claim: str) -> list[dict]:
+    pods = kjson("-n", namespace, "get", "pods")["items"]
+    return [p for p in pods if any(v.get("persistentVolumeClaim", {}).get("claimName") == claim
+                                   for v in p["spec"].get("volumes", []))]
+
+
+def owner_app(namespace: str, pod: dict) -> App:
+    """Follow the pod's owners up to what can be scaled."""
+    ref = next(iter(pod["metadata"].get("ownerReferences", [])), None)
+    if ref is None:
+        raise Step(f"pod {pod['metadata']['name']} has no owner to stop")
+    if ref["kind"] == "ReplicaSet":
+        rs = kjson("-n", namespace, "get", "replicaset", ref["name"])
+        ref = rs["metadata"]["ownerReferences"][0]
+    obj = kjson("-n", namespace, "get", ref["kind"].lower(), ref["name"])
+    owners = obj["metadata"].get("ownerReferences", [])
+    if ref["kind"] == "StatefulSet" and owners and owners[0]["kind"] == PROMETHEUS:
+        obj = kjson("-n", namespace, "get", "prometheus", owners[0]["name"])
+        return App(PROMETHEUS, owners[0]["name"], obj["spec"].get("replicas", 1), argo_app(obj))
+    if ref["kind"] not in ("Deployment", "StatefulSet"):
+        raise Step(f"don't know how to stop a {ref['kind']}")
+    return App(ref["kind"], ref["name"], obj["spec"].get("replicas", 1), argo_app(obj))
+
+
+def scale(namespace: str, app: App, replicas: int) -> None:
+    if app.kind == PROMETHEUS:
+        kubectl("-n", namespace, "patch", "prometheus", app.name, "--type=merge",
+                "-p", json.dumps({"spec": {"replicas": replicas}}))
+    else:
+        kubectl("-n", namespace, "scale", app.kind.lower(), app.name, f"--replicas={replicas}")
+
+
+def set_auto_sync(app: str, on: bool) -> None:
+    patch = {"spec": {"syncPolicy": {"automated": {"prune": True, "selfHeal": True} if on else None}}}
+    kubectl("-n", "argocd", "patch", "application", app, "--type=merge", "-p", json.dumps(patch))
+
+
+def wait(what: str, done: Callable[[], bool], seconds: int = 600) -> None:
+    deadline = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > deadline:
+            raise Step(f"gave up waiting for {what} after {seconds}s")
+        time.sleep(5)
+
+
+def pod_ready(pod: dict, node: str) -> bool:
+    """Running on node with every container ready (none reported yet: not ready)."""
+    statuses = pod["status"].get("containerStatuses")
+    return pod["spec"].get("nodeName") == node and bool(statuses) and all(c.get("ready") for c in statuses)
+
+
+def copy_tree(source: str, node: str, path: str) -> None:
+    """tar the folder from source into the same path on node, through here."""
+    dest = shlex.quote(path)
+    with subprocess.Popen(ssh_cmd(source, f"sudo tar -C {dest} -cf - ."),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as sender:
+        receiver = subprocess.run(ssh_cmd(node, f"sudo mkdir -p {dest} && sudo tar -C {dest} -xpf -"),
+                                  stdin=sender.stdout, capture_output=True, text=True)
+        sender.stdout.close()
+        sent = sender.wait()
+        errors = sender.stderr.read().decode().strip()
+    if sent or receiver.returncode:
+        raise Step(f"copy failed: {errors} {receiver.stderr.strip()}".strip())
+    mode = ssh(source, f"sudo stat -c %a {dest}").strip()
+    ssh(node, f"sudo chmod {mode} {dest}")
+
+
+def tree(host: str, path: str) -> tuple[int, int]:
+    """Regular files and their bytes under path on host (not du: a
+    directory's own size differs between filesystems, 4096 or 0)."""
+    sizes = ssh(host, f"sudo find {shlex.quote(path)} -type f -printf '%s\\n'").split()
+    return len(sizes), sum(map(int, sizes))
+
+
+def move(namespace: str, claim: str, node: str, backup: Path, dry: bool, say: Say) -> None:
+    say("1. preflight")
+    pvc = kjson("-n", namespace, "get", "pvc", claim)
+    if pvc["status"].get("phase") != "Bound" or pvc["spec"].get("storageClassName") != STORAGE_CLASS:
+        raise Step(f"{namespace}/{claim} isn't a bound {STORAGE_CLASS} claim")
+    pv = kjson("get", "pv", pvc["spec"]["volumeName"])
+    source, path = pv_node(pv), pv_path(pv)
+    if source is None or source == node:
+        raise Step(f"its volume is on {source}: nothing to move")
+    target = kjson("get", "node", node)
+    if not any(c["type"] == "Ready" and c["status"] == "True" for c in target["status"]["conditions"]):
+        raise Step(f"{node} isn't Ready")
+    pods = users(namespace, claim)
+    if not pods:
+        raise Step(f"no pod uses {claim}: nothing to stop and start (move it by hand)")
+    app = owner_app(namespace, pods[0])
+    if missing := selector_fits(pods[0]["spec"].get("nodeSelector", {}), target["metadata"]["labels"]):
+        raise Step(f"{node} lacks the app's nodeSelector {missing}: label it, or change the app")
+    for host in (source, node):
+        ssh(host, "sudo -n true")
+    files, size = tree(source, path)
+    say(f"  {app.kind} {app.name} (Argo CD {app.argo}), {files} files, {size / 1e6:.1f} MB at {path}, {source} -> {node}")
+    if dry:
+        say("  dry run: nothing changed")
+        return
+
+    paused: list[str] = []
+    stopped = rebound = False
+    try:
+        say("2. Argo CD paused")
+        for name in (ROOT_APP, app.argo):
+            if name and name not in paused:
+                set_auto_sync(name, False)
+                paused.append(name)
+
+        say("3. stopped")
+        scale(namespace, app, 0)
+        stopped = True
+        wait("its pods to go", lambda: not users(namespace, claim))
+
+        say("4. copied")
+        dest = shlex.quote(path)
+        ssh(node, f"sudo test ! -e {dest} || sudo test -z \"$(sudo ls -A {dest})\"")  # never over data
+        copy_tree(source, node, path)
+        # against the source as it is now, stopped: the preflight's count was
+        # taken while the app still wrote (Tempo added 2 files in between)
+        if (got := tree(node, path)) != (want := tree(source, path)):
+            raise Step(f"copy differs: {got} on {node}, {want} on {source}")
+        say(f"  {got[0]} files, {got[1]} bytes, the same on both")
+
+        say("5. rebound")
+        backup.mkdir(parents=True, exist_ok=True)
+        (backup / f"{claim}.pvc.json").write_text(json.dumps(pvc, indent=1))
+        (backup / f"{pv['metadata']['name']}.pv.json").write_text(json.dumps(pv, indent=1))
+        kubectl("patch", "pv", pv["metadata"]["name"], "-p", '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}')
+        rebound = True  # from here the old binding is going: no going back by restarting
+        kubectl("-n", namespace, "delete", "pvc", claim, "--wait=true")
+        kubectl("delete", "pv", pv["metadata"]["name"], "--wait=true")
+        new_pv = moved_pv(pv, node)
+        # create, not apply: apply's last-applied-configuration would hold
+        # volumeName, and Argo CD's next sync would then try to remove it
+        # from an immutable spec (failed on the Pushgateway, 2026-12-10)
+        kubectl("create", "-f", "-", stdin=json.dumps(new_pv))
+        kubectl("create", "-f", "-", stdin=json.dumps(moved_pvc(pvc)))
+        wait("the claim to bind", lambda: kjson("-n", namespace, "get", "pvc", claim)["status"].get("phase") == "Bound", 120)
+        say(f"  {claim} bound to {pv['metadata']['name']} on {node} (backups in {backup})")
+
+        say("6. started")
+        scale(namespace, app, app.replicas)
+
+        def ready() -> bool:
+            pods = users(namespace, claim)
+            return bool(pods) and all(pod_ready(p, node) for p in pods)
+        wait(f"{app.name} Ready on {node}", ready)
+        say(f"  {app.name} Ready on {node}")
+    except Step:
+        if stopped and not rebound:
+            try:
+                scale(namespace, app, app.replicas)
+                say(f"  failed before the rebind: {app.name} started again on {source}")
+            except Step as e:
+                say(f"  failed before the rebind, and {app.name} did NOT start again: scale it by hand ({e})")
+        elif rebound:
+            say(f"  failed after the old claim went: see the backups in {backup}")
+        raise
+    finally:
+        say("7. Argo CD resumed")
+        for name in reversed(paused):  # every one is tried, whatever the others do
+            try:
+                set_auto_sync(name, True)
+                say(f"  {name}")
+            except Step as e:
+                say(f"  {name}: NOT resumed, turn its auto-sync back on by hand ({e})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Move a local-path volume, and the app on it, to another node.")
+    parser.add_argument("claim", help="namespace/pvc")
+    parser.add_argument("node")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--backup", type=Path, default=Path.home() / ".cache" / "move-volume")
+    args = parser.parse_args()
+    namespace, _, claim = args.claim.partition("/")
+    if not claim:
+        parser.error("claim is namespace/pvc")
+    try:
+        move(namespace, claim, args.node, args.backup / time.strftime("%Y%m%dT%H%M%S"), args.dry_run, print)
+    except Step as e:
+        print(f"move-volume: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
