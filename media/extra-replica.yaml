@@ -69,9 +69,13 @@ spec:
               containerPort: 8730
           readinessProbe:
             tcpSocket: {port: rsync}
+          # Alive: the drive's marker reads (rsyncd exits by itself if it dies).
+          # A drive unplugged and back leaves this pod a dead mount: restart it.
           livenessProbe:
-            tcpSocket: {port: rsync}
+            exec:
+              command: [sh, -c, "cat /extra/.brick-mounted >/dev/null"]
             periodSeconds: 30
+            timeoutSeconds: 10
           volumeMounts:
             - name: extra
               mountPath: /extra
@@ -164,10 +168,17 @@ spec:
               command:
                 - sh
                 - -c
+                # The drive's marker first: no marker, no copy (the drive is
+                # away and the source would look empty).
                 - |
                   for try in 1 2 3 4 5; do
-                    rsync "$@"; rc=$?
-                    [ "$rc" -ne 10 ] && exit "$rc"
+                    rsync --list-only rsync://extra-rsync:8730/extra/.brick-mounted >/dev/null; rc=$?
+                    if [ "$rc" -eq 0 ]; then
+                      rsync "$@"; rc=$?
+                      [ "$rc" -ne 10 ] && exit "$rc"
+                    elif [ "$rc" -ne 10 ]; then
+                      echo "brick2000's /extra isn't mounted (no .brick-mounted): copying nothing" >&2; exit 1
+                    fi
                     echo "extra-rsync not reachable yet (try $try of 5)"; sleep 20
                   done
                   exit 10

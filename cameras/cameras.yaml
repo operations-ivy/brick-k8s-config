@@ -56,6 +56,12 @@ data:
     # snapshot, not a failure.
     set -euo pipefail
 
+    # MARKER (the CronJob sets it): a file only the mounted drive has.
+    if [[ -n "${MARKER:-}" && ! -e "$MARKER" ]]; then
+        echo "drive not mounted ($MARKER missing): no snapshot" >&2
+        exit 1
+    fi
+
     day=$(date +%F)
     dir="$DEST/$day"
     mkdir -p "$dir"
@@ -135,6 +141,8 @@ spec:
                   value: /cameras/lidlesseye
                 - name: KEEP_DAYS
                   value: "14"
+                - name: MARKER
+                  value: /cameras/.brick-mounted
                 - name: TZ
                   value: America/New_York
               volumeMounts:
@@ -160,8 +168,10 @@ spec:
           volumes:
             - name: cameras
               hostPath:
+                # Directory: with the drive away the job waits; it never
+                # makes a cameras folder on brick2000's own disk.
                 path: /extra/cameras
-                type: DirectoryOrCreate
+                type: Directory
             - name: scripts
               configMap:
                 name: snapshot-script

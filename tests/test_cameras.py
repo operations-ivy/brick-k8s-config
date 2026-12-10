@@ -60,13 +60,31 @@ class Script(unittest.TestCase):
         f.write_text("#!/bin/sh\n" + body)
         f.chmod(f.stat().st_mode | stat.S_IEXEC)
 
-    def run_script(self) -> subprocess.CompletedProcess:
+    def ffmpeg_writes_a_frame(self) -> None:
+        self.ffmpeg('for last; do :; done; printf jpeg > "$last"\n')  # writes its last argument
+
+    def run_script(self, **extra: str) -> subprocess.CompletedProcess:
         env = {**os.environ, "PATH": os.pathsep.join([str(self.bin), os.environ["PATH"]]), "STREAM": "rtsp://cam/cam",
-               "DEST": str(self.dest), "KEEP_DAYS": "14"}
+               "DEST": str(self.dest), "KEEP_DAYS": "14", **extra}
         return subprocess.run(["bash", str(self.script)], env=env, capture_output=True, text=True)
 
+    def test_no_drive_marker_no_snapshot(self):
+        self.ffmpeg_writes_a_frame()
+        result = self.run_script(MARKER=str(self.tmp / "missing"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("drive not mounted", result.stderr)
+        self.assertFalse(self.dest.exists() and any(self.dest.iterdir()))
+
+    def test_with_the_drive_marker_it_snapshots(self):
+        self.ffmpeg_writes_a_frame()
+        marker = self.tmp / ".brick-mounted"
+        marker.touch()
+        result = self.run_script(MARKER=str(marker))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dest / "latest.jpg").exists())
+
     def test_a_snapshot_lands_by_day_and_as_latest(self):
-        self.ffmpeg('for last; do :; done; printf jpeg > "$last"\n')  # writes its last argument
+        self.ffmpeg_writes_a_frame()
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         [day] = [d for d in self.dest.iterdir() if d.is_dir()]
@@ -83,7 +101,7 @@ class Script(unittest.TestCase):
         self.assertFalse((self.dest / "latest.jpg").exists())
 
     def test_days_past_keep_days_are_pruned(self):
-        self.ffmpeg('for last; do :; done; printf jpeg > "$last"\n')
+        self.ffmpeg_writes_a_frame()
         old = (datetime.date.today() - datetime.timedelta(days=20)).isoformat()
         kept = (datetime.date.today() - datetime.timedelta(days=3)).isoformat()
         for d in (old, kept):

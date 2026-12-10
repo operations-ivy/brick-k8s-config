@@ -54,9 +54,18 @@ spec:
               containerPort: 8080
           readinessProbe:
             httpGet: {path: /health, port: http}
+          # Alive: it answers, and the drive's marker reads (a drive that was
+          # unplugged and back leaves this pod a dead mount: restart it).
           livenessProbe:
-            httpGet: {path: /health, port: http}
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  cat /movies/.brick-mounted >/dev/null &&
+                  python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"
             periodSeconds: 30
+            timeoutSeconds: 10
           volumeMounts:
             - name: movies
               mountPath: /movies

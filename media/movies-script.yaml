@@ -87,6 +87,12 @@ data:
     # Sourced (tests/test_media.py): define the functions only.
     [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
+    # MARKER (the CronJob sets it): a file only the mounted drive has. Without it
+    # the drive is away (or failing) and there is nothing to convert.
+    if [[ -n "${MARKER:-}" && ! -e "$MARKER" ]]; then
+        echo "drive not mounted ($MARKER missing): converting nothing" >&2
+        exit 1
+    fi
     mkdir -p "$SRC" "$DST"
     # One run at a time, even a Job started by hand beside the CronJob's own
     # (concurrencyPolicy only counts the CronJob's Jobs): two runs would write the
