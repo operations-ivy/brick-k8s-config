@@ -7,6 +7,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -83,6 +84,38 @@ class FeedTest(unittest.TestCase):
             self.assertEqual(feed.main(), 0)
         self.assertEqual(json.loads(write.call_args.args[0]), data)
         push.assert_called_once_with(data)
+
+    def test_the_newest_merge_across_every_repo(self):
+        pages = {"presto": [pr(1, "2026-11-03T10:00:00Z")], "wigle-sync": [pr(2, "2026-12-01T08:30:00Z")]}
+
+        def fetch(url):
+            return next((v for k, v in pages.items() if f"/{k}/" in url), [])
+
+        self.assertEqual(feed.feed(fetch, now=0)["newest_merge"], "2026-12-01T08:30:00+00:00")
+        self.assertIsNone(feed.feed(lambda url: [], now=0)["newest_merge"])
+
+    def test_pushes_the_newest_merge_and_milestone(self):
+        data = {"generated": "x", "newest_merge": "2026-12-01T08:30:00+00:00",
+                "pull_requests": {"presto": 2}, "events": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            history = Path(tmp) / "timeline-history.yaml"
+            history.write_text("chapters:\n  - start: 2027-01-01\nevents:\n  - date: 2026-11-09\n"
+                               "  - date: 2026-11-13\n    group: Apps\n")
+            with mock.patch.object(feed, "HISTORY", history), \
+                    mock.patch.object(feed.urllib.request, "urlopen") as urlopen:
+                feed.push_metrics(data)
+        body = urlopen.call_args.args[0].data.decode()
+        merged = datetime(2026, 12, 1, 8, 30, tzinfo=timezone.utc).timestamp()
+        self.assertIn(f"timeline_newest_merge_timestamp_seconds {merged:.0f}\n", body)
+        milestone = datetime(2026, 11, 13, tzinfo=timezone.utc).timestamp()
+        self.assertIn(f"timeline_newest_milestone_timestamp_seconds {milestone:.0f}\n", body)
+
+    def test_the_milestone_dates_match_a_yaml_read(self):
+        # feed.py has no YAML parser (stdlib only): its regex must find what PyYAML does.
+        text = (TIMELINE / "timeline-history.yaml").read_text()
+        events = yaml.safe_load(text)["events"]
+        self.assertEqual(len(feed.MILESTONE_DATE.findall(text)), len(events))
+        self.assertEqual(feed.newest_milestone(text), max(e["date"] for e in events))
 
     def test_only_public_repos(self):
         # The job reads GitHub anonymously: a private repo would fail every run.
@@ -188,6 +221,15 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(pod["containers"][0]["command"][-1], "/opt/timeline/feed.py")
         self.assertIn("@sha256:", pod["containers"][0]["image"])
         self.assertEqual(feed.CONFIGMAP, "timeline-feed")
+
+    def test_the_cronjob_reads_the_milestones_where_feed_looks(self):
+        docs = {d["kind"]: d for d in yaml.safe_load_all((ROOT / "front-door/timeline.yaml").read_text()) if d}
+        pod = docs["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        mount = next(m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "history")
+        cm = volumes["history"]["configMap"]
+        self.assertEqual(cm["name"], "timeline-site")
+        self.assertEqual(Path(mount["mountPath"]) / cm["items"][0]["path"], feed.HISTORY)
 
     def test_the_catalog_has_a_tile(self):
         catalog = (ROOT / "front-door/catalog.yaml").read_text()

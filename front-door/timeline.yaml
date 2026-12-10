@@ -88,7 +88,13 @@ spec:
                   memory: 128Mi
               volumeMounts:
                 - {name: script, mountPath: /opt/timeline, readOnly: true}
+                - {name: history, mountPath: /opt/timeline-site, readOnly: true}
           volumes:
             - name: script
               configMap:
                 name: timeline-feed-script
+            - name: history
+              configMap:
+                name: timeline-site
+                items:
+                  - {key: timeline-history.yaml, path: timeline-history.yaml}

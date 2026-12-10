@@ -17,6 +17,7 @@ import argparse
 import html
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -24,6 +25,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 OWNER = "operations-ivy"
@@ -40,6 +42,11 @@ CONFIGMAP = "timeline-feed"
 KUBE = "https://kubernetes.default.svc"
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 PUSHGATEWAY = os.environ.get("PUSHGATEWAY_URL", "http://pushgateway-prometheus-pushgateway.monitoring:9091")
+# The curated half, mounted from the ConfigMap timeline-site: its newest
+# milestone goes to the Pushgateway beside the newest merge, so the board can
+# say when the milestones fall behind.
+HISTORY = Path(os.environ.get("TIMELINE_HISTORY", "/opt/timeline-site/timeline-history.yaml"))
+MILESTONE_DATE = re.compile(r"^  - date: (\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 
 
 Fetch = Callable[[str], Any]
@@ -95,11 +102,23 @@ def slides(pulls: dict[str, list[dict]]) -> list[dict]:
 
 def feed(fetch: Fetch = get_json, now: float | None = None) -> dict:
     pulls = {repo: merged_pulls(repo, fetch) for repo in REPOS}
+    merges = [pr["merged"] for prs in pulls.values() for pr in prs]
     return {
         "generated": datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).isoformat(timespec="seconds"),
+        "newest_merge": max(merges).isoformat() if merges else None,
         "pull_requests": {repo: len(prs) for repo, prs in pulls.items()},
         "events": slides(pulls),
     }
+
+
+def newest_milestone(text: str) -> date | None:
+    """The latest date among the curated milestones (an event's `  - date:` line)."""
+    dates = [date.fromisoformat(d) for d in MILESTONE_DATE.findall(text)]
+    return max(dates, default=None)
+
+
+def timestamp(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
 
 
 def kube(method: str, path: str, body: dict | None = None) -> int:
@@ -138,6 +157,16 @@ def push_metrics(data: dict | None) -> None:
         lines += [f"timeline_feed_last_success_timestamp_seconds {time.time():.0f}",
                   f"timeline_feed_slides {len(data['events'])}"]
         lines += [f'timeline_feed_pull_requests{{repo="{r}"}} {n}' for r, n in data["pull_requests"].items()]
+        if data.get("newest_merge"):
+            merged = datetime.fromisoformat(data["newest_merge"])
+            lines.append(f"timeline_newest_merge_timestamp_seconds {merged.timestamp():.0f}")
+        try:
+            milestone = newest_milestone(HISTORY.read_text())
+        except OSError as e:
+            print(f"timeline-feed: no milestones read: {e}", file=sys.stderr)
+            milestone = None
+        if milestone:
+            lines.append(f"timeline_newest_milestone_timestamp_seconds {timestamp(milestone)}")
     req = urllib.request.Request(f"{PUSHGATEWAY}/metrics/job/timeline-feed", method="PUT",
                                  data=("\n".join(lines) + "\n").encode())
     try:
