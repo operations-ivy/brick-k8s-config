@@ -127,7 +127,7 @@ def radio_cmd(on: bool) -> str:
     """Switch wlan0's radio alone, detached (the SSH session may be on it).
     NetworkManager's own switch goes on first: a node turned off with
     `nmcli radio wifi off` has every radio blocked."""
-    script = (f"sleep 2; nmcli radio wifi on; for f in {RFKILL_SOFT}; do echo {0 if on else 1} > $f; done")
+    script = f"sleep 2; nmcli radio wifi on; for f in {RFKILL_SOFT}; do echo {0 if on else 1} > $f; done"
     return f"sudo systemd-run --unit=wired-only-radio --collect sh -c {shlex.quote(script)}"
 
 
@@ -143,7 +143,7 @@ def wait_for_wired(host: str, link: Link) -> None:
     while time.monotonic() < deadline:
         out = run(ssh_cmd(link.address, f"ip -o -4 route show default; echo soft=$(cat {RFKILL_SOFT}); "
                           "getent hosts github.com", key_of=host))
-        if out.returncode == 0 and default_device(out.stdout) == link.device and "soft=1" in out.stdout:
+        if out.returncode == 0 and default_device(out.stdout) == link.device and "soft=1" in out.stdout.splitlines():
             return
         time.sleep(CHECK_EVERY)
     detail = (out.stderr.strip() or out.stdout.strip()) if out else ""

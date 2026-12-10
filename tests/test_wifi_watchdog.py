@@ -208,8 +208,9 @@ class WiredTest(unittest.TestCase):
 
     def test_a_good_cable_with_wifi_off_is_left_alone(self):
         for radio in ("enabled", "disabled"):  # off its own way, or the old way
-            calls, _ = run([0] * 30, checks=30, wired=True, radio=radio, soft="1")
-            self.assertEqual(calls, ["soft=1"])
+            with self.subTest(radio=radio):
+                calls, _ = run([0] * 30, checks=30, wired=True, radio=radio, soft="1")
+                self.assertEqual(calls, ["soft=1"])
 
     def test_one_failure_resets_the_good_streak(self):
         calls, _ = run([0] * 19 + [1] + [0] * 19, checks=39, wired=True, soft="0")

@@ -45,11 +45,13 @@ class SetTest(unittest.TestCase):
     def test_only_wlan0s_radio_is_switched(self):
         # Never nmcli radio wifi off: it blocks brick666's monitor dongle too.
         for on, value in ((False, "1"), (True, "0")):
-            cmd = wo.radio_cmd(on)
-            self.assertNotIn("radio wifi off", cmd)
-            self.assertIn(f"echo {value} > $f", cmd)
-            self.assertIn("/sys/class/net/wlan0/phy80211/rfkill*/soft", cmd)
-            self.assertLess(cmd.index("nmcli radio wifi on"), cmd.index("echo"))  # the old way undone first
+            with self.subTest(on=on):
+                cmd = wo.radio_cmd(on)
+                self.assertNotIn("radio wifi off", cmd)
+                self.assertIn(f"echo {value} > $f", cmd)
+                self.assertIn("/sys/class/net/wlan0/phy80211/rfkill*/soft", cmd)
+                # NetworkManager's switch goes on before wlan0's is set.
+                self.assertLess(cmd.index("nmcli radio wifi on"), cmd.index("echo"))
 
     def test_the_gateway_keeps_its_wifi(self):
         with self.assertRaises(wo.Step):
