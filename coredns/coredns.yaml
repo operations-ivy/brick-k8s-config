@@ -9,7 +9,7 @@
 #
 # How: the server (brickronomicon) has /var/lib/rancher/k3s/server/manifests/coredns.yaml.skip, so
 # k3s no longer re-applies its coredns.yaml. This Deployment is k3s' own
-# (rancher/mirrored-coredns-coredns, k3s v1.36.4's 1.14.6) with these changes:
+# (rancher/mirrored-coredns-coredns, k3s v1.36.7's 1.15.0) with these changes:
 # two replicas, on workers only (not the control plane: validate --cluster
 # flags pods there), bricktop allowed, and a PodDisruptionBudget. Everything
 # else stays with k3s and isn't here: the coredns ConfigMap (k3s keeps writing
@@ -66,7 +66,7 @@ spec:
               k8s-app: kube-dns
       containers:
       - name: coredns
-        image: "rancher/mirrored-coredns-coredns:1.14.6"
+        image: "rancher/mirrored-coredns-coredns:1.15.0"
         imagePullPolicy: IfNotPresent
         resources:
           limits:
