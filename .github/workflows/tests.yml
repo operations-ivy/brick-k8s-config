@@ -1,0 +1,40 @@
+# The tests on every pull request and every push to main. The job's name,
+# "tests", is a required status check on main: a red PR can't merge
+# (homelab-context docs/delivery.md, "Checks on pull requests").
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: pip install pyyaml
+      - run: python -m unittest discover -s tests -t . -v
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.0
+      # validate.yaml's chart repos (the OCI charts need none).
+      - run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo add grafana https://grafana.github.io/helm-charts
+          helm repo add grafana-community https://grafana-community.github.io/helm-charts
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+          helm repo add nfd https://kubernetes-sigs.github.io/node-feature-discovery/charts
+          helm repo add nvdp https://nvidia.github.io/k8s-device-plugin
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm repo update
+      # The static checks only: --cluster needs the cluster.
+      - run: scripts/validate
