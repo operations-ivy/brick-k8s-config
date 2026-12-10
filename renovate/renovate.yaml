@@ -82,10 +82,27 @@ data:
           - rancher/local-path-provisioner
           - rancher/mirrored-library-busybox
         enabled: false
-      - description: Python's minor version is a real move, not a patch
+      - description: >-
+          Python's version moves by hand, with the Pis (3.11): not in
+          pyproject's python constraint, setup-python's python-version or a
+          python base image. By name, so every manager and datasource is
+          covered (the first run's 3.11 -> 3.15 came from the first two)
+        matchDepNames: [python]
+        matchUpdateTypes: [minor, major]
+        enabled: false
+      - description: >-
+          Python base images by package name, which can differ from the
+          dependency name (docker.io/library/python)
         matchDatasources: [docker]
         matchPackageNames: ["python", "docker.io/library/python", "library/python"]
         matchUpdateTypes: [minor, major]
+        enabled: false
+      - description: >-
+          A database's major version needs a dump and restore or pg_upgrade
+          on its data, not a tag bump (postgres 15 -> 19 on the first run)
+        matchDatasources: [docker]
+        matchPackageNames: ["postgres", "docker.io/library/postgres", "library/postgres"]
+        matchUpdateTypes: [major]
         enabled: false
 ---
 apiVersion: batch/v1
