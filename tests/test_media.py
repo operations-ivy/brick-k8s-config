@@ -292,7 +292,9 @@ class ColdCopyTest(unittest.TestCase):
                                    "parked": {"path": "/srv/ssd2/parked", "type": "Directory"},
                                    "cold": {"path": "/srv/ssd1/extra-cold", "type": "Directory"}})
         mounts = {m["name"]: m for m in self.container["volumeMounts"]}
-        self.assertTrue(mounts["extra"]["readOnly"] and mounts["parked"]["readOnly"])
+        for name in ("extra", "parked"):
+            with self.subTest(mount=name):
+                self.assertTrue(mounts[name]["readOnly"])
 
     def run_copy(self, missing: str | None = None,
                  rsync_exit: int = 0) -> tuple[subprocess.CompletedProcess, list[str]]:
@@ -325,17 +327,16 @@ class ColdCopyTest(unittest.TestCase):
     def test_it_copies_with_every_marker(self):
         result, calls = self.run_copy()
         self.assertEqual(result.returncode, 0, result.stderr)
-        pairs = [tuple(call.split()[-2:]) for call in calls]
+        names = [tuple(Path(p).name for p in call.split()[-2:]) for call in calls]
         # The parked folders first (small, done in a night), then /srv/extra.
-        self.assertEqual([(Path(s).name, Path(d).name) for s, d in pairs],
-                         [("parked", "parked"), ("extra", "cold")])
+        self.assertEqual(names, [("parked", "parked"), ("extra", "cold")])
         # /srv/extra's pass never mixes into the parked copy.
         self.assertIn("--exclude=/parked/", calls[1])
 
     def test_a_failed_pass_still_runs_the_other_and_fails_the_job(self):
         result, calls = self.run_copy(rsync_exit=23)
         self.assertEqual(result.returncode, 23)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 2, calls)
 
     def test_it_copies_nothing_with_a_disk_missing(self):
         for missing in ("games", "movies", "brick-games", "parked", "cold"):
