@@ -34,9 +34,10 @@ class Manifests(unittest.TestCase):
         self.assertEqual(cameras["hostPath"]["path"], "/extra/cameras")
         self.assertEqual(pod["securityContext"]["runAsUser"], 1000)  # /extra is exFAT, uid 1000's
 
-    def test_snapshots_are_on(self):
-        # The user turned them back on 2026-11-29; suspend: true pauses them.
-        self.assertIs(docs()["CronJob"]["spec"]["suspend"], False)
+    def test_snapshots_are_off(self):
+        # Off since 2026-12-10 (the user): lidlesseye-watch takes its own
+        # stills now; suspend: false would bring the 5-minute frames back.
+        self.assertIs(docs()["CronJob"]["spec"]["suspend"], True)
 
     def test_it_reaches_only_dns_and_the_cameras_rtsp(self):
         egress = docs()["NetworkPolicy"]["spec"]["egress"]
