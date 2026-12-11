@@ -95,9 +95,9 @@ MaxRetentionSec=4day
 SystemMaxUse={cap}
 """
 INOTIFY_SYSCTL = "/etc/sysctl.d/90-brick-inotify.conf"
+INOTIFY_LIMITS = {"fs.inotify.max_user_instances": 8192, "fs.inotify.max_user_watches": 524288}
 INOTIFY_TEXT = ("# brick-k8s-config scripts/join-worker: room for every pod's file watchers\n"
-                "fs.inotify.max_user_instances = 8192\n"
-                "fs.inotify.max_user_watches = 524288\n")
+                + "".join(f"{key} = {value}\n" for key, value in INOTIFY_LIMITS.items()))
 
 
 # USB Wi-Fi dongles known to do monitor mode on 2.4 and 5 GHz with in-kernel
@@ -409,7 +409,7 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
     if ssh(host, f"cat {INOTIFY_SYSCTL} 2>/dev/null || true") == INOTIFY_TEXT:
         say("inotify limits: already set")
     else:
-        say("inotify limits: 8192 instances, 524288 watches per user")
+        say("inotify limits: " + ", ".join(f"{k} = {v}" for k, v in INOTIFY_LIMITS.items()))
         if not dry:
             ssh(host, f"sudo tee {INOTIFY_SYSCTL} >/dev/null && sudo /usr/sbin/sysctl -q -p {INOTIFY_SYSCTL}",
                 input=INOTIFY_TEXT)
