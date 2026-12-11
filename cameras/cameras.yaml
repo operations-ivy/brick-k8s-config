@@ -1,10 +1,10 @@
-# Cameras: snapshots from the cameras' streams, on brick2000's /extra.
+# Cameras: snapshots from the cameras' streams, on bricktop's /srv/extra (NVMe).
 #
 # lidlesseye (brick-cicd-config's lidlesseye/: a Pi Zero W, the OctoCam) only
 # streams: its MediaMTX encodes the camera in hardware, and its one core can't
 # decode. This CronJob takes a frame from the stream every 5 minutes (one
-# ffmpeg, a second or two of a brick2000 core) into
-# /extra/cameras/lidlesseye/<date>/<HHMM>.jpg and latest.jpg, local time, 14
+# ffmpeg, a second or two of a bricktop core) into
+# /srv/extra/cameras/lidlesseye/<date>/<HHMM>.jpg and latest.jpg, local time, 14
 # days kept (~0.3 MB a frame: ~80 MB a day). A camera that's off is a skipped
 # snapshot, logged, not a failed Job. Deployed by cluster-manifests.
 apiVersion: v1
@@ -117,14 +117,16 @@ spec:
             app: lidlesseye-snapshots
         spec:
           restartPolicy: Never
-          # /extra is brick2000's USB drive.
+          # /srv/extra/cameras is on bricktop's NVMe root.
           nodeSelector:
-            kubernetes.io/hostname: brick2000
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
           automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
-            # /extra is exFAT, owned by uid 1000 (zaphod) through its mount
-            # options: only that uid can write there.
+            # /srv/extra is owned by uid 1000 (zaphod): only that uid can
+            # write there.
             runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
@@ -170,9 +172,8 @@ spec:
           volumes:
             - name: cameras
               hostPath:
-                # Directory: with the drive away the job waits; it never
-                # makes a cameras folder on brick2000's own disk.
-                path: /extra/cameras
+                # Directory: the job never makes a cameras folder of its own.
+                path: /srv/extra/cameras
                 type: Directory
             - name: scripts
               configMap:

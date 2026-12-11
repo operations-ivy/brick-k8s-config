@@ -1,13 +1,13 @@
 # More hands for the 480p backlog (the user, 2026-11-14). Since 2026-11-30 the
 # workers run on bricktop (the user: heavy compute runs some pods there; an
 # i9 with 16 threads, against a Pi's 2x real time).
-# convert-server.py on brick2000 hands out videos from the end of the backlog;
-# convert-worker.sh on bricktop reads each one from bricktop's own replica of
-# /extra (media/extra-replica.yaml; fetched from the server only when the
-# replica doesn't have it yet), converts it with convert-480p.sh's own encode
-# and sends the copy back. Both transfers are capped (RATE): brick2000 is on
-# Wi-Fi, and sending originals at full speed pinned its ping at 3-6 s
-# (2026-11-30). The CronJob skips
+# convert-server.py hands out videos from the end of the backlog;
+# convert-worker.sh reads each one straight from /srv/extra/movies/library
+# (the same node since 2026-12-10, when the movies left brick2000's USB
+# drive; fetched from the server only when it can't see the file), converts
+# it with convert-480p.sh's own encode and sends the copy back. RATE capped
+# both transfers at 2M while the server was on brick2000's Wi-Fi; on one
+# node it no longer needs to. The CronJob skips
 # what a worker has claimed. The same worker runs anywhere that can reach the
 # server: the laptop runs it in Docker over `kubectl port-forward`. Scale the
 # worker to 0 when the backlog is done.
@@ -30,7 +30,9 @@ spec:
     spec:
       priorityClassName: media-batch
       nodeSelector:
-        kubernetes.io/hostname: brick2000
+        kubernetes.io/hostname: bricktop
+      tolerations:
+        - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -83,7 +85,7 @@ spec:
       volumes:
         - name: movies
           hostPath:
-            path: /extra/movies
+            path: /srv/extra/movies
             type: Directory
         - name: scripts
           configMap:
@@ -109,7 +111,7 @@ metadata:
   namespace: media
 spec:
   # Two on bricktop, six threads each: twelve of its sixteen, so its other
-  # pods keep room. 0 to leave the backlog to the CronJob on brick2000.
+  # pods keep room. 0 to leave the backlog to the CronJob.
   replicas: 2
   selector:
     matchLabels:
@@ -150,15 +152,22 @@ spec:
             - name: THREADS
               value: "6"
             - name: REPLICA
-              value: /replica
+              value: /movies/library
             - name: RATE
-              value: 2M
+              value: 200M
+          # ssd2 gone (its marker with it): restart, and wait for it.
+          livenessProbe:
+            exec:
+              command: [sh, -c, "cat /movies/.brick-mounted >/dev/null"]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
           volumeMounts:
             - name: scripts
               mountPath: /scripts
               readOnly: true
-            - name: replica
-              mountPath: /replica
+            - name: movies
+              mountPath: /movies
               readOnly: true
             - name: work
               mountPath: /work
@@ -176,9 +185,9 @@ spec:
         - name: scripts
           configMap:
             name: movies-script
-        - name: replica
+        - name: movies
           hostPath:
-            path: /srv/ssd2/extra/movies/library
+            path: /srv/extra/movies
             type: Directory
         - name: work
           emptyDir:

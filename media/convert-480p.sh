@@ -87,7 +87,7 @@ fi
 mkdir -p "$SRC" "$DST"
 # One run at a time, even a Job started by hand beside the CronJob's own
 # (concurrencyPolicy only counts the CronJob's Jobs): two runs would write the
-# same .part file. Both pods are on brick2000, so a local flock covers it.
+# same .part file. Both pods are on bricktop, so a local flock covers it.
 exec 9>"$DST/.convert.lock"
 if ! flock -n 9; then
     echo "another run is converting; nothing to do"

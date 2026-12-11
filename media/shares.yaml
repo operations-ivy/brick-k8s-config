@@ -1,18 +1,18 @@
-# The movies and games on brick2000's data drive (/extra) as Samba shares on
+# The movies and games on bricktop's /srv/extra (its ssd2) as Samba shares on
 # the LAN (the user, 2026-11-16): \\192.168.1.225\movies and \\192.168.1.225\games.
 #
 # - Read-only for everyone, through one account, `media`, that every device
 #   signs in with (laptop, handhelds, TV, other hosts).
 # - One locked-down service account, `mediawriter`, is the only one that can
-#   write. It is Samba uid 1000, the owner of every file on the exFAT drive
-#   (mounted uid=1000,gid=1000,fmask=0022,dmask=0022), so the drive's own
-#   permissions let it, and nobody else, write.
+#   write. It is Samba uid 1000, the owner of every file under /srv/extra
+#   (ext4, folders 0755, files 0644), so the disk's own permissions let it,
+#   and nobody else, write.
 # - Passwords: Secret media-shares (brick-k8s-secrets
 #   media/media-shares-sealedsecret.yaml), keys media-password and
 #   mediawriter-password.
 #
-# No NFS: exFAT has no file handles (name_to_handle_at fails), which the
-# kernel's NFS server and NFS-Ganesha both need. See the PR.
+# Samba, not NFS: every device here speaks SMB, and it was chosen while the
+# files were on an exFAT drive, which NFS can't serve.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -30,9 +30,11 @@ spec:
       labels:
         app: media-samba
     spec:
-      # The drive is on brick2000.
+      # The files are on bricktop (amd64, tainted; the image is multi-arch).
       nodeSelector:
-        kubernetes.io/hostname: brick2000
+        kubernetes.io/hostname: bricktop
+      tolerations:
+        - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       containers:
         - name: samba
           # Samba 4.23.8 on Alpine 3.24.4 (ServerContainers/samba).
@@ -53,7 +55,7 @@ spec:
             - {name: NETBIOS_DISABLE, value: "1"}
             - {name: DISABLE_FRUIT_DEFAULTS, value: "1"}
             - {name: SAMBA_CONF_MAP_TO_GUEST, value: "Never"}
-            - {name: SAMBA_CONF_SERVER_STRING, value: "brick2000 media"}
+            - {name: SAMBA_CONF_SERVER_STRING, value: "bricktop media"}
             # SMB2.1 and up (Android's VLC and Kodi speak SMB2/3); LAN and the
             # pod network only (kube-proxy SNATs LAN clients to a node address).
             - name: SAMBA_GLOBAL_STANZA
@@ -80,15 +82,15 @@ spec:
             limits: {memory: 512Mi}
           volumeMounts:
             # HostToContainer: mounts made under these folders show up here.
-            # A remount of /extra itself doesn't; the liveness probe restarts
+            # A remount of these folders themselves doesn't; the liveness probe restarts
             # the pod for that.
             - {name: movies, mountPath: /shares/movies, mountPropagation: HostToContainer}
             - {name: games, mountPath: /shares/games, mountPropagation: HostToContainer}
       volumes:
         - name: movies
-          hostPath: {path: /extra/movies, type: Directory}
+          hostPath: {path: /srv/extra/movies, type: Directory}
         - name: games
-          hostPath: {path: /extra/games, type: Directory}
+          hostPath: {path: /srv/extra/games, type: Directory}
 ---
 # kube-vip answers ARP for 192.168.1.225 (its own election per Service, any
 # worker); externalIPs as for the front door (front-door/caddy.yaml), so

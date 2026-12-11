@@ -38,7 +38,7 @@ alertmanager:
         target_matchers: ['alertname =~ "TargetDown|PrometheusOperatorListErrors|PrometheusOperatorWatchErrors|PrometheusKubernetesListWatchFailures|KubeAPIInstanceUnreachable"']
       - source_matchers: ['alertname = BrickControlPlaneUnreachable']
         target_matchers: ['alertname =~ "KubeletInstanceUnreachable|KubeNodeNotReady|KubeNodeUnreachable|BrickNodeDown|KubeAPIDown"']
-      # brick2000's USB drive away: everything that lives on it is a symptom
+      # bricktop's /srv/extra not whole: everything that lives on it is a symptom
       # (its pods wait or restart, its jobs fail, its Argo apps go Degraded).
       - source_matchers: ['alertname = BrickExtraNotMounted']
         target_matchers: ['namespace =~ "media|cameras|games|presto"']
@@ -626,21 +626,24 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed (a CronJob's latest run, or a Job of its own)"
-          # brick2000's /extra (the USB exFAT drive): not mounted, or the
-          # kernel reports it broken. Only while brick2000's node-exporter
-          # answers (otherwise BrickNodeDown says it). docs/stability.md.
+          # bricktop's /srv/extra: the five folders bound in from ssd2
+          # (games, movies, music, music_files, wd) not all mounted, or the
+          # kernel reports ssd2 broken. Only while bricktop's node-exporter
+          # answers (otherwise BrickNodeDown says it). The name is kept from
+          # brick2000's USB drive, which it replaced. docs/stability.md.
           - alert: BrickExtraNotMounted
             expr: >-
               (
-                absent(node_filesystem_size_bytes{node="brick2000", mountpoint="/extra", fstype="exfat"})
-                or (node_filesystem_device_error{node="brick2000", mountpoint="/extra"} == 1)
+                absent(node_filesystem_size_bytes{node="bricktop", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"})
+                or (count(node_filesystem_size_bytes{node="bricktop", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"}) < 5)
+                or (max(node_filesystem_device_error{node="bricktop", mountpoint=~"/srv/ssd2|/srv/extra/.+"}) == 1)
               )
-              and on () (max(up{job="node-exporter", node="brick2000"}) == 1)
+              and on () (max(up{job="node-exporter", node="bricktop"}) == 1)
             for: 3m
             labels:
               severity: warning
             annotations:
-              summary: "brick2000's /extra drive isn't mounted (or is failing): its pods wait for it"
+              summary: "bricktop's /srv/extra isn't all mounted (or ssd2 is failing): its pods wait for it"
           - alert: BrickNodeInMaintenance
             expr: max by (node) (brick_maintenance_until_seconds) > time()
             labels:

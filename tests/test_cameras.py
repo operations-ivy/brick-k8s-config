@@ -25,14 +25,16 @@ class Manifests(unittest.TestCase):
         app = yaml.safe_load((ROOT / "argocd/apps/cluster-manifests.yaml").read_text())
         self.assertIn("cameras/*.yaml", app["spec"]["source"]["directory"]["include"])
 
-    def test_the_job_writes_to_extra_on_brick2000_with_a_pinned_image(self):
+    def test_the_job_writes_to_srv_extra_on_bricktop_with_a_pinned_image(self):
         pod = docs()["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
         [container] = pod["containers"]
         self.assertIn("@sha256:", container["image"])
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
+        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertIn({"key": "chuck.io/amd64", "operator": "Equal", "value": "true", "effect": "NoSchedule"},
+                      pod["tolerations"])
         [cameras] = [v for v in pod["volumes"] if "hostPath" in v]
-        self.assertEqual(cameras["hostPath"]["path"], "/extra/cameras")
-        self.assertEqual(pod["securityContext"]["runAsUser"], 1000)  # /extra is exFAT, uid 1000's
+        self.assertEqual(cameras["hostPath"]["path"], "/srv/extra/cameras")
+        self.assertEqual(pod["securityContext"]["runAsUser"], 1000)  # /srv/extra is uid 1000's
 
     def test_snapshots_are_off(self):
         # Off since 2026-12-10 (the user): lidlesseye-watch takes its own
