@@ -289,14 +289,22 @@ class ColdCopyTest(unittest.TestCase):
         self.assertIn("@sha256:", self.container["image"])
         volumes = {v["name"]: v["hostPath"] for v in self.pod["volumes"]}
         self.assertEqual(volumes, {"extra": {"path": "/srv/extra", "type": "Directory"},
+                                   "parked": {"path": "/srv/ssd2/parked", "type": "Directory"},
                                    "cold": {"path": "/srv/ssd1/extra-cold", "type": "Directory"}})
-        [extra] = [m for m in self.container["volumeMounts"] if m["name"] == "extra"]
-        self.assertTrue(extra["readOnly"])
+        mounts = {m["name"]: m for m in self.container["volumeMounts"]}
+        for name in ("extra", "parked"):
+            with self.subTest(mount=name):
+                self.assertTrue(mounts[name]["readOnly"])
 
-    def run_copy(self, missing: str | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+    def run_copy(self, missing: str | None = None,
+                 rsync_exit: int = 0) -> tuple[subprocess.CompletedProcess, list[str]]:
         """The command over temp folders with every marker but `missing`, and a fake rsync."""
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, tools = Path(tmp) / "extra", Path(tmp) / "cold", Path(tmp) / "bin"
+            parked = Path(tmp) / "parked"
+            parked.mkdir()
+            if missing != "parked":
+                (parked / ".brick-mounted").touch()
             # /srv/extra itself, each disk's folder under it, and the copy.
             src.mkdir()
             (src / ".brick-mounted").touch()
@@ -310,21 +318,28 @@ class ColdCopyTest(unittest.TestCase):
             tools.mkdir()
             calls = tools / "calls"
             calls.touch()
-            (tools / "rsync").write_text(f'#!/bin/sh\necho "rsync $*" >> {calls}\n')
+            (tools / "rsync").write_text(f'#!/bin/sh\necho "rsync $*" >> {calls}\nexit {rsync_exit}\n')
             (tools / "rsync").chmod(0o755)
-            env = dict(os.environ, SRC=str(src), DST=str(dst), PATH=f"{tools}:{os.environ['PATH']}")
+            env = dict(os.environ, SRC=str(src), PARKED=str(parked), DST=str(dst), PATH=f"{tools}:{os.environ['PATH']}")
             result = subprocess.run(self.container["command"], capture_output=True, text=True, env=env)
             return result, calls.read_text().splitlines()
 
     def test_it_copies_with_every_marker(self):
         result, calls = self.run_copy()
         self.assertEqual(result.returncode, 0, result.stderr)
-        [call] = calls
-        *_, source, dest = call.split()
-        self.assertTrue(source.endswith("/extra/") and dest.endswith("/cold/"), call)
+        names = [tuple(Path(p).name for p in call.split()[-2:]) for call in calls]
+        # The parked folders first (small, done in a night), then /srv/extra.
+        self.assertEqual(names, [("parked", "parked"), ("extra", "cold")])
+        # /srv/extra's pass never mixes into the parked copy.
+        self.assertIn("--exclude=/parked/", calls[1])
+
+    def test_a_failed_pass_still_runs_the_other_and_fails_the_job(self):
+        result, calls = self.run_copy(rsync_exit=23)
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(len(calls), 2, calls)
 
     def test_it_copies_nothing_with_a_disk_missing(self):
-        for missing in ("games", "movies", "brick-games", "cold"):
+        for missing in ("games", "movies", "brick-games", "parked", "cold"):
             with self.subTest(missing=missing):
                 result, calls = self.run_copy(missing)
                 self.assertEqual(result.returncode, 1)
