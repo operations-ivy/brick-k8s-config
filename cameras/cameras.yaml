@@ -96,9 +96,11 @@ metadata:
   name: lidlesseye-snapshots
   namespace: cameras
 spec:
-  # On since 2026-11-29 (the user; off from 2026-11-24). true stops the
+  # Off since 2026-12-10 (the user): lidlesseye-watch becomes the sunrise and
+  # sunset photographer, which takes its own stills. The frames already here
+  # stay as training data until its model is trained. true stops the
   # snapshots and leaves the stream running.
-  suspend: false
+  suspend: true
   schedule: "*/5 * * * *"
   timeZone: America/New_York
   concurrencyPolicy: Forbid
