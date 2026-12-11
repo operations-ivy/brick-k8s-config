@@ -2,6 +2,9 @@
 # the second copy the user asked for when /extra left brick2000's USB drive
 # (2026-12-10). /srv/extra is games, movies, music, music_files and wd on ssd2
 # (bind mounts) and brick-games, cameras and backups on the NVMe root.
+# /srv/ssd2/parked (what was parked on brick2000's NVMe: the subbed anime, the
+# DOS archives, old Neo Geo dumps; moved 2026-12-11, not on any share) goes to
+# extra-cold/parked, first, as it's small and settles in one night.
 #
 # ssd1 (Crucial BX500) is cold storage only (docs/hosts.md): its writes
 # collapse to ~25 MB/s once its cache fills. Fine for this: the copy only ever
@@ -56,17 +59,23 @@ spec:
                 - sh
                 - -c
                 - |
-                  src=${SRC:-/extra} dst=${DST:-/cold}
+                  src=${SRC:-/extra} parked=${PARKED:-/parked} dst=${DST:-/cold}
                   for m in "$src" "$src/games" "$src/movies" "$src/music" \
-                           "$src/cameras" "$src/brick-games" "$dst"; do
+                           "$src/cameras" "$src/brick-games" "$parked" "$dst"; do
                     [ -e "$m/.brick-mounted" ] || { echo "no $m/.brick-mounted: a disk is missing, copying nothing" >&2; exit 1; }
                   done
-                  exec rsync -rltp --partial-dir=.rsync-partial --bwlimit=20000 \
-                    --exclude=.claims/ --exclude='*.part' --exclude='*.redo' \
-                    --exclude=lost+found/ --stats "$src/" "$dst/"
+                  copy() { rsync -rltp --partial-dir=.rsync-partial --bwlimit=20000 --stats "$@"; }
+                  rc=0
+                  copy --exclude=lost+found/ "$parked/" "$dst/parked/" || rc=$?
+                  copy --exclude=.claims/ --exclude='*.part' --exclude='*.redo' \
+                    --exclude=lost+found/ --exclude=/parked/ "$src/" "$dst/" || rc=$?
+                  exit $rc
               volumeMounts:
                 - name: extra
                   mountPath: /extra
+                  readOnly: true
+                - name: parked
+                  mountPath: /parked
                   readOnly: true
                 - name: cold
                   mountPath: /cold
@@ -84,6 +93,10 @@ spec:
             - name: extra
               hostPath:
                 path: /srv/extra
+                type: Directory
+            - name: parked
+              hostPath:
+                path: /srv/ssd2/parked
                 type: Directory
             - name: cold
               hostPath:
