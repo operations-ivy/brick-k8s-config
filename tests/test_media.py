@@ -269,6 +269,8 @@ class ConvertServerTest(unittest.TestCase):
 class ColdCopyTest(unittest.TestCase):
     """media/extra-cold-copy.yaml: bricktop's /srv/extra copied nightly to ssd1."""
 
+    MARKED = ("games", "movies", "music", "cameras", "brick-games")  # each with its marker
+
     def setUp(self):
         by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-cold-copy.yaml")}
         self.cron = by_name[("CronJob", "extra-cold-copy")]["spec"]
@@ -279,7 +281,7 @@ class ColdCopyTest(unittest.TestCase):
         self.assertEqual(self.pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
         self.assertIn(AMD64, self.pod["tolerations"])
         self.assertEqual(self.cron["concurrencyPolicy"], "Forbid")
-        script = self.container["command"][2]
+        _, _, script = self.container["command"]
         # ssd1's writes collapse to ~25 MB/s past its cache (docs/hosts.md).
         self.assertIn("--bwlimit=20000", script)
         # The copy keeps what /srv/extra loses: never --delete.
@@ -295,10 +297,13 @@ class ColdCopyTest(unittest.TestCase):
         """The command over temp folders with every marker but `missing`, and a fake rsync."""
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, tools = Path(tmp) / "extra", Path(tmp) / "cold", Path(tmp) / "bin"
-            for d in ("", "games", "movies", "music", "cameras", "brick-games"):
-                (src / d).mkdir(parents=True, exist_ok=True)
-                if d != missing:
-                    (src / d / ".brick-mounted").touch()
+            # /srv/extra itself, each disk's folder under it, and the copy.
+            src.mkdir()
+            (src / ".brick-mounted").touch()
+            for folder in self.MARKED:
+                (src / folder).mkdir()
+                if folder != missing:
+                    (src / folder / ".brick-mounted").touch()
             dst.mkdir()
             if missing != "cold":
                 (dst / ".brick-mounted").touch()
