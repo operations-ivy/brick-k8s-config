@@ -347,15 +347,12 @@ prometheus:
           - targets: ["presto:8767"]
             labels: {instance: presto}
       # lidlesseye, the OctoCam (brick-cicd-config's lidlesseye/): its
-      # node-exporter, and MediaMTX's own metrics (paths, readers, bytes) for
-      # the camera stream the cameras/ snapshots read.
+      # node-exporter. Not MediaMTX (:9998): the shutter stops it for every
+      # sunrise and sunset window, so it was a TargetDown twice a day, and
+      # nothing read its metrics (dropped 2026-12-11).
       - job_name: lidlesseye-node
         static_configs:
           - targets: ["lidlesseye:9100"]
-            labels: {instance: lidlesseye, node: lidlesseye}
-      - job_name: lidlesseye-mediamtx
-        static_configs:
-          - targets: ["lidlesseye:9998"]
             labels: {instance: lidlesseye, node: lidlesseye}
     # Only the brick-long-term recordings go to VictoriaMetrics (90 days,
     # monitoring/victoriametrics.yaml); everything else stays here for 72h.

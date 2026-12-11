@@ -305,7 +305,7 @@ flows:
       - {from: "brick9000", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, brick-plasma, brick-status"}
       - {from: "brick1982", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, the wall panel :8767"}
       - {from: "presto", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "the room sensor :8767"}
-      - {from: "lidlesseye", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter, MediaMTX :9998"}
+      - {from: "lidlesseye", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter"}
       - {from: "brick69", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "vmagent remote_write through prometheus.brick (node-exporter, backlog)", src: "wigle-sync pi/metrics"}
       - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "textfile collector (control-plane backup times)"}
       - {from: "wigle/wigle-sync", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
