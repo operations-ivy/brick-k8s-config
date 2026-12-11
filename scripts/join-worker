@@ -32,6 +32,10 @@ zaphod with key login and passwordless sudo on <host>. It does the README's
    into CoreDNS fails once the node is on the cable (2026-12-10). A
    running agent whose config or server URL changed is restarted
 5. persistent journald, 4 days, size-capped by disk type
+5a. inotify limits (INOTIFY_SYSCTL): the kernel's default 128 instances per
+   user ran out on bricktop (2026-12-11), where every container's shim takes
+   two as root, and fwupd then failed (NodeSystemdServiceFailed); rewritten
+   when it differs and applied at once
 6. monitor-radio rules: a known monitor-mode Wi-Fi dongle, plugged in here
    now or later, is named wlmon0 and left alone by NetworkManager, for
    overwatch's Wi-Fi capture (Node Feature Discovery labels the node);
@@ -90,6 +94,10 @@ Storage=persistent
 MaxRetentionSec=4day
 SystemMaxUse={cap}
 """
+INOTIFY_SYSCTL = "/etc/sysctl.d/90-brick-inotify.conf"
+INOTIFY_TEXT = ("# brick-k8s-config scripts/join-worker: room for every pod's file watchers\n"
+                "fs.inotify.max_user_instances = 8192\n"
+                "fs.inotify.max_user_watches = 524288\n")
 
 
 # USB Wi-Fi dongles known to do monitor mode on 2.4 and 5 GHz with in-kernel
@@ -397,6 +405,14 @@ def join(host: str, wired_ip: str | None, dry: bool, say) -> None:
             ssh(host, "sudo install -d /etc/systemd/journald.conf.d && "
                       "sudo tee /etc/systemd/journald.conf.d/retention.conf >/dev/null && "
                       "sudo systemctl restart systemd-journald", input=want)
+
+    if ssh(host, f"cat {INOTIFY_SYSCTL} 2>/dev/null || true") == INOTIFY_TEXT:
+        say("inotify limits: already set")
+    else:
+        say("inotify limits: 8192 instances, 524288 watches per user")
+        if not dry:
+            ssh(host, f"sudo tee {INOTIFY_SYSCTL} >/dev/null && sudo /usr/sbin/sysctl -q -p {INOTIFY_SYSCTL}",
+                input=INOTIFY_TEXT)
 
     stale = [path for path, want in radio_rules().items()
              if ssh(host, f"cat {path} 2>/dev/null || true") != want]

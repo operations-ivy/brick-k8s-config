@@ -282,6 +282,12 @@ class JoinWorkerTests(unittest.TestCase):
         self.assertEqual(join_worker.journald_cap("/dev/mmcblk0p2"), "1G")
         self.assertEqual(join_worker.journald_cap("/dev/nvme0n1p2"), "2G")
 
+    def test_inotify_limits_above_the_kernel_default(self):
+        settings = dict(line.split(" = ") for line in join_worker.INOTIFY_TEXT.splitlines()
+                        if not line.startswith("#"))
+        self.assertGreater(int(settings["fs.inotify.max_user_instances"]), 128)
+        self.assertGreaterEqual(int(settings["fs.inotify.max_user_watches"]), 65536)
+
     def test_node_net_keeps_the_rest_of_the_config(self):
         existing = 'node-ip: 10.0.0.9\nkubelet-arg:\n  - "system-reserved=cpu=500m,memory=1Gi"\n'
         out = join_worker.with_node_net(existing, "10.77.0.24", "eth0")
