@@ -1,0 +1,91 @@
+# The cold copy of bricktop's /srv/extra, on its ssd1 (/srv/ssd1/extra-cold),
+# the second copy the user asked for when /extra left brick2000's USB drive
+# (2026-12-10). /srv/extra is games, movies, music, music_files and wd on ssd2
+# (bind mounts) and brick-games, cameras and backups on the NVMe root.
+#
+# ssd1 (Crucial BX500) is cold storage only (docs/hosts.md): its writes
+# collapse to ~25 MB/s once its cache fills. Fine for this: the copy only ever
+# adds what's new, at --bwlimit just under that floor, so the first seed takes
+# a few nights (--partial-dir keeps what a night got) and later nights move
+# only the day's new files.
+#
+# Nothing is ever deleted from the copy: a file removed from /srv/extra by
+# mistake is still here. Prune it by hand if it ever fills. Every source folder
+# and the destination must show their .brick-mounted marker first, so a
+# missing disk copies nothing rather than an empty tree.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: extra-cold-copy
+  namespace: media
+spec:
+  schedule: "15 2 * * *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 21600  # 02:15 to 08:15 at most; the next night carries on
+      template:
+        metadata:
+          labels:
+            app: extra-cold-copy
+        spec:
+          restartPolicy: Never
+          priorityClassName: media-batch
+          nodeSelector:
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: rsync
+              image: docker.io/instrumentisto/rsync-ssh:alpine3.23-r3@sha256:6cbad37c2fbdca4ac7ad9d1c1bb8990af9efd4dc76321b349935876cbb1e9e4a
+              imagePullPolicy: IfNotPresent
+              # .claims, .part and .redo are the converters' work in progress.
+              command:
+                - sh
+                - -c
+                - |
+                  src=${SRC:-/extra} dst=${DST:-/cold}
+                  for m in "$src" "$src/games" "$src/movies" "$src/music" \
+                           "$src/cameras" "$src/brick-games" "$dst"; do
+                    [ -e "$m/.brick-mounted" ] || { echo "no $m/.brick-mounted: a disk is missing, copying nothing" >&2; exit 1; }
+                  done
+                  exec rsync -rltp --partial-dir=.rsync-partial --bwlimit=20000 \
+                    --exclude=.claims/ --exclude='*.part' --exclude='*.redo' \
+                    --exclude=lost+found/ --stats "$src/" "$dst/"
+              volumeMounts:
+                - name: extra
+                  mountPath: /extra
+                  readOnly: true
+                - name: cold
+                  mountPath: /cold
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: "1", memory: 512Mi}
+          volumes:
+            # A hostPath is bind-mounted recursively, so the pod sees the ssd2
+            # folders bound under /srv/extra too.
+            - name: extra
+              hostPath:
+                path: /srv/extra
+                type: Directory
+            - name: cold
+              hostPath:
+                path: /srv/ssd1/extra-cold
+                type: Directory

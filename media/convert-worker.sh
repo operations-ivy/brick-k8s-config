@@ -10,9 +10,9 @@
 #   SCRIPT   convert-480p.sh, sourced for encode (default /scripts/convert-480p.sh)
 #   REPLICA  a local copy of the library (bricktop's nightly replica): a video
 #            found there at the server's size is read in place, not fetched
-#   RATE     curl's --limit-rate for fetches and uploads (default 2M): brick2000
-#            is on Wi-Fi, and a transfer at full speed queues everything else
-#            behind it (seconds of ping, 2026-11-30)
+#   RATE     curl's --limit-rate for fetches and uploads (default 2M, for
+#            Wi-Fi, where a transfer at full speed queued everything else
+#            behind it: seconds of ping, 2026-11-30)
 set -u
 SERVER=${SERVER:-http://movies-convert-server:8080}
 WORK=${WORK:-/work}

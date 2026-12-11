@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hands out the 480p backlog to convert-worker.sh on other nodes (media/convert-workers.yaml).
 
-Runs on brick2000 beside the files. Standard library only.
+Runs on bricktop beside the files. Standard library only.
 
     POST /claim        the next video to convert: 200 with a claim id, or 204 when none
     GET  /info/<id>    "<bytes> <path under $SRC>" of the claimed original: a worker

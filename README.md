@@ -679,15 +679,16 @@ v0.8; use `brick2000-arm64` instead.
 
 ## Movies: 480p copies for the Retroid (media/)
 
-Movies live on brick2000's USB drive in `/extra/movies/library` (any folder
-layout). The `movies-480p` CronJob (namespace `media`) makes a 480p
-H.264/AAC MP4 of each one in `/extra/movies/480p`, at the same relative path,
+Movies live on bricktop in `/srv/extra/movies/library` (its ssd2, any folder
+layout; on brick2000's USB drive until 2026-12-10). The `movies-480p` CronJob
+(namespace `media`) makes a 480p H.264/AAC MP4 of each one in
+`/srv/extra/movies/480p`, at the same relative path,
 for the Retroid Pocket 2+'s 640x480 screen: about a quarter of the size, and
 the same picture there.
 
 - **When:** every 30 minutes it converts whatever is new, one file at a time.
   A file changed in the last 10 minutes (still being copied in) waits.
-- **Gentle:** two of brick2000's four cores, `nice 19`, and the `media-batch`
+- **Gentle:** two of bricktop's sixteen threads, `nice 19`, and the `media-batch`
   PriorityClass (below every other pod, never preempts). About 1.2-1.7x real
   time per movie.
 - **Safe:** a copy is written to a dotted `.part` file and renamed when done;
@@ -710,16 +711,20 @@ the same picture there.
   one replaces it in one rename, then the marker goes.
 - **The workers run on bricktop** (`media/convert-workers.yaml`, since
   2026-11-30: heavy compute runs some pods there): two, six threads each.
-  They read originals from bricktop's replica of `/extra` (below) and fetch
-  from `movies-convert-server` on brick2000 only what the replica lacks;
-  copies go back to the server. Transfers are capped at 2 MB/s (`RATE`):
-  brick2000 is on Wi-Fi, and full-speed transfers pinned its ping at
-  seconds. The CronJob still converts on brick2000 too.
-- **bricktop's replica of `/extra`** (`media/extra-replica.yaml`):
-  `/srv/ssd2/extra`, kept current by the `extra-replica` CronJob on bricktop
-  (02:15, 2 MB/s, from the read-only `extra-rsync` daemon on brick2000).
-  Nothing is deleted from it: with the drive unplugged, `/extra` is an empty
-  folder. A night's run: `kubectl -n media logs job/<latest extra-replica>`.
+  They read originals straight from `/srv/extra/movies/library` and send
+  copies back to `movies-convert-server`, on the same node. `RATE` is
+  200M there; it was 2M while the server was on brick2000's Wi-Fi. The
+  CronJob converts too.
+- **Where `/srv/extra` lives** (since 2026-12-10, replacing brick2000's USB
+  `/extra`): bricktop's NVMe root holds `brick-games`, `cameras` and
+  `backups`; `games`, `movies`, `music`, `music_files` and `wd` are bind
+  mounts from `/srv/ssd2/extra` (fstab, `x-systemd.requires-mounts-for`),
+  over `chattr +i` empty mountpoints, so a missing ssd2 can't be written
+  through to the root disk. `BrickExtraNotMounted` watches the five binds.
+- **The cold copy** (`media/extra-cold-copy.yaml`): `/srv/extra` copied
+  nightly at 02:15 to `/srv/ssd1/extra-cold` (ssd1 is cold storage: 20 MB/s,
+  never `--delete`), only with every `.brick-mounted` marker present. A
+  night's run: `kubectl -n media logs job/<latest extra-cold-copy>`.
 - **The script** is `media/convert-480p.sh`; `media/movies-script.yaml` is
   generated from it with `scripts/media-configmap` (`tests/test_media.py`
   checks they match). Logs: `kubectl -n media logs job/<latest>` or Loki,

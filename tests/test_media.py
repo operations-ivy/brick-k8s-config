@@ -16,6 +16,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 MEDIA = ROOT / "media"
+# bricktop's taint, tolerated by everything that reads /srv/extra there.
+AMD64 = {"key": "chuck.io/amd64", "operator": "Equal", "value": "true", "effect": "NoSchedule"}
 
 
 def docs(path: Path) -> list[dict]:
@@ -52,12 +54,11 @@ class MediaTest(unittest.TestCase):
         by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "convert-workers.yaml")}
         server = by_name[("Deployment", "movies-convert-server")]["spec"]["template"]["spec"]
         worker = by_name[("Deployment", "movies-convert-worker")]["spec"]["template"]["spec"]
-        self.assertEqual(server["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
-        self.assertEqual(worker["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
-        # Heavy compute runs on bricktop (the user, 2026-11-30): it tolerates the amd64 taint.
-        self.assertIn({"key": "chuck.io/amd64", "operator": "Equal", "value": "true", "effect": "NoSchedule"},
-                      worker["tolerations"])
+        # The server beside the movies (/srv/extra, since 2026-12-10), the workers as
+        # heavy compute (the user, 2026-11-30): both on bricktop, past its amd64 taint.
         for pod in (server, worker):
+            self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+            self.assertIn(AMD64, pod["tolerations"])
             self.assertEqual(pod["priorityClassName"], "media-batch")
             self.assertTrue(pod["securityContext"]["runAsNonRoot"])
         # Only the workers reach the server.
@@ -81,14 +82,15 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(pod["priorityClassName"], by_kind["PriorityClass"]["metadata"]["name"])
         self.assertLess(by_kind["PriorityClass"]["value"], 0)
         self.assertEqual(by_kind["PriorityClass"]["preemptionPolicy"], "Never")
-        # As many threads as cores, and never more than brick2000's four.
+        # As many threads as cores, and a few at most: the workers do the bulk.
         [threads] = [e["value"] for e in container["env"] if e["name"] == "THREADS"]
         self.assertEqual(container["resources"]["limits"]["cpu"], threads)
         self.assertLessEqual(int(threads), 4)
         self.assertIn("@sha256:", container["image"])
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
+        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertIn(AMD64, pod["tolerations"])
         [movies] = [v for v in pod["volumes"] if "hostPath" in v]
-        self.assertEqual(movies["hostPath"]["path"], "/extra/movies")
+        self.assertEqual(movies["hostPath"]["path"], "/srv/extra/movies")
 
     def test_deployed_by_cluster_manifests(self):
         app = yaml.safe_load((ROOT / "argocd/apps/cluster-manifests.yaml").read_text())
@@ -264,76 +266,77 @@ class ConvertServerTest(unittest.TestCase):
         self.assertEqual(self.run_worker(replica), str(self.src.parent / "work/in"))
 
 
-class ReplicaTest(unittest.TestCase):
-    """media/extra-replica.yaml: bricktop's nightly copy of brick2000's /extra."""
+class ColdCopyTest(unittest.TestCase):
+    """media/extra-cold-copy.yaml: bricktop's /srv/extra copied nightly to ssd1."""
 
     def setUp(self):
-        self.by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-replica.yaml")}
+        by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-cold-copy.yaml")}
+        self.cron = by_name[("CronJob", "extra-cold-copy")]["spec"]
+        self.pod = self.cron["jobTemplate"]["spec"]["template"]["spec"]
+        [self.container] = self.pod["containers"]
 
-    def test_brick2000_serves_extra_read_only(self):
-        pod = self.by_name[("Deployment", "extra-rsync")]["spec"]["template"]["spec"]
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "brick2000"})
-        [extra] = [m for m in pod["containers"][0]["volumeMounts"] if m["mountPath"] == "/extra"]
+    def test_bricktop_copies_nightly_capped_and_never_deletes(self):
+        self.assertEqual(self.pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertIn(AMD64, self.pod["tolerations"])
+        self.assertEqual(self.cron["concurrencyPolicy"], "Forbid")
+        script = self.container["command"][2]
+        # ssd1's writes collapse to ~25 MB/s past its cache (docs/hosts.md).
+        self.assertIn("--bwlimit=20000", script)
+        # The copy keeps what /srv/extra loses: never --delete.
+        self.assertNotIn("--delete", script)
+        self.assertIn("@sha256:", self.container["image"])
+        volumes = {v["name"]: v["hostPath"] for v in self.pod["volumes"]}
+        self.assertEqual(volumes, {"extra": {"path": "/srv/extra", "type": "Directory"},
+                                   "cold": {"path": "/srv/ssd1/extra-cold", "type": "Directory"}})
+        [extra] = [m for m in self.container["volumeMounts"] if m["name"] == "extra"]
         self.assertTrue(extra["readOnly"])
-        conf = self.by_name[("ConfigMap", "extra-rsync")]["data"]["rsyncd.conf"]
-        self.assertIn("read only = yes", conf)
-        ingress = self.by_name[("NetworkPolicy", "extra-rsync")]["spec"]["ingress"]
-        self.assertEqual(ingress[0]["from"], [{"podSelector": {"matchLabels": {"app": "extra-replica"}}}])
 
-    def test_bricktop_pulls_nightly_capped_and_never_deletes(self):
-        cron = self.by_name[("CronJob", "extra-replica")]["spec"]
-        pod = cron["jobTemplate"]["spec"]["template"]["spec"]
-        [container] = pod["containers"]
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
-        self.assertEqual(cron["concurrencyPolicy"], "Forbid")
-        self.assertIn("--bwlimit=2000", container["args"])
-        # An unplugged drive leaves /extra empty: --delete would empty the replica.
-        self.assertFalse(any(a.startswith("--delete") for a in container["args"]))
-        # Retried while brick2000's policy doesn't know the new pod yet.
-        self.assertIn('rsync "$@"', container["command"][2])
-        [replica] = pod["volumes"]
-        self.assertEqual(replica["hostPath"]["path"], "/srv/ssd2/extra")
-        rsync_pod = self.by_name[("Deployment", "extra-rsync")]["spec"]["template"]["spec"]
-        for image in (container["image"], rsync_pod["containers"][0]["image"]):
-            self.assertIn("@sha256:", image)
+    def run_copy(self, missing: str | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """The command over temp folders with every marker but `missing`, and a fake rsync."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, tools = Path(tmp) / "extra", Path(tmp) / "cold", Path(tmp) / "bin"
+            for d in ("", "games", "movies", "music", "cameras", "brick-games"):
+                (src / d).mkdir(parents=True, exist_ok=True)
+                if d != missing:
+                    (src / d / ".brick-mounted").touch()
+            dst.mkdir()
+            if missing != "cold":
+                (dst / ".brick-mounted").touch()
+            tools.mkdir()
+            calls = tools / "calls"
+            calls.touch()
+            (tools / "rsync").write_text(f'#!/bin/sh\necho "rsync $*" >> {calls}\n')
+            (tools / "rsync").chmod(0o755)
+            env = dict(os.environ, SRC=str(src), DST=str(dst), PATH=f"{tools}:{os.environ['PATH']}")
+            result = subprocess.run(self.container["command"], capture_output=True, text=True, env=env)
+            return result, calls.read_text().splitlines()
 
-    def test_workers_read_the_replicas_library(self):
+    def test_it_copies_with_every_marker(self):
+        result, calls = self.run_copy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [call] = calls
+        *_, source, dest = call.split()
+        self.assertTrue(source.endswith("/extra/") and dest.endswith("/cold/"), call)
+
+    def test_it_copies_nothing_with_a_disk_missing(self):
+        for missing in ("games", "movies", "brick-games", "cold"):
+            with self.subTest(missing=missing):
+                result, calls = self.run_copy(missing)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("copying nothing", result.stderr)
+                self.assertEqual(calls, [])
+
+    def test_workers_read_the_live_library(self):
         by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "convert-workers.yaml")}
         pod = by_name[("Deployment", "movies-convert-worker")]["spec"]["template"]["spec"]
-        [replica] = [v for v in pod["volumes"] if v["name"] == "replica"]
-        self.assertEqual(replica["hostPath"]["path"], "/srv/ssd2/extra/movies/library")
+        [movies] = [v for v in pod["volumes"] if v["name"] == "movies"]
+        self.assertEqual(movies["hostPath"]["path"], "/srv/extra/movies")
         env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
-        self.assertEqual(env["REPLICA"], "/replica")
+        self.assertEqual(env["REPLICA"], "/movies/library")
 
 
 class DriveGuardTest(unittest.TestCase):
-    """docs/stability.md workstream 2: nothing runs on, or writes to, a missing /extra."""
-
-    def run_replica(self, rsync_body: str) -> tuple[subprocess.CompletedProcess, list[str]]:
-        """The replica's command with a fake rsync: its result, and each rsync call."""
-        cron = {(d["kind"], d["metadata"]["name"]): d for d in docs(MEDIA / "extra-replica.yaml")}[("CronJob", "extra-replica")]
-        [container] = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
-        with tempfile.TemporaryDirectory() as tmp:
-            tools = Path(tmp)
-            rsync, calls = tools / "rsync", tools / "calls"
-            calls.touch()
-            rsync.write_text(f'#!/bin/sh\necho "rsync $*" >> {calls}\n{rsync_body}')
-            rsync.chmod(0o755)
-            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
-            result = subprocess.run([*container["command"], *container["args"]], capture_output=True, text=True, env=env)
-            return result, calls.read_text().splitlines()
-
-    def test_the_replica_copies_nothing_without_the_drive_marker(self):
-        result, calls = self.run_replica('case "$*" in *.brick-mounted*) exit 23 ;; esac\n')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("isn't mounted", result.stderr)
-        self.assertEqual(len(calls), 1)  # the marker check only, no copy
-
-    def test_the_replica_copies_with_the_drive_marker(self):
-        result, calls = self.run_replica("exit 0\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 2)
-        self.assertIn("rsync://extra-rsync:8730/extra/", calls[1])
+    """docs/stability.md workstream 2: nothing runs on, or writes to, a missing /srv/extra."""
 
     def test_convert_stops_without_the_drive_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -344,7 +347,7 @@ class DriveGuardTest(unittest.TestCase):
             self.assertIn("drive not mounted", result.stderr)
             self.assertFalse(src.exists() or dst.exists())
 
-    def test_brick2000_pods_never_create_extra_folders_and_long_runners_check_the_marker(self):
+    def test_pods_never_create_extra_folders_and_long_runners_check_the_marker(self):
         long_running = set()
         for path in (*MEDIA.glob("*.yaml"), ROOT / "cameras" / "cameras.yaml"):
             for doc in docs(path):
@@ -352,7 +355,7 @@ class DriveGuardTest(unittest.TestCase):
                 pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
                 if not pod:
                     continue
-                extra = [v for v in pod.get("volumes", []) if v.get("hostPath", {}).get("path", "").startswith("/extra")]
+                extra = [v for v in pod.get("volumes", []) if v.get("hostPath", {}).get("path", "").startswith("/srv/extra")]
                 for volume in extra:
                     with self.subTest(workload=doc["metadata"]["name"], volume=volume["name"]):
                         self.assertEqual(volume["hostPath"]["type"], "Directory")
@@ -360,7 +363,7 @@ class DriveGuardTest(unittest.TestCase):
                     probe = pod["containers"][0]["livenessProbe"]["exec"]["command"]
                     self.assertIn(".brick-mounted", " ".join(probe))
                     long_running.add(doc["metadata"]["name"])
-        self.assertEqual(long_running, {"extra-rsync", "media-samba", "movies-convert-server"})
+        self.assertEqual(long_running, {"media-samba", "movies-convert-server", "movies-convert-worker"})
 
 
 class SidecarTest(unittest.TestCase):
