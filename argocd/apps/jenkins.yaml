@@ -15,7 +15,7 @@ spec:
   sources:
     - repoURL: https://charts.jenkins.io
       chart: jenkins
-      targetRevision: 5.9.68
+      targetRevision: 5.15.5
       helm:
         releaseName: jenkins
         valueFiles:
