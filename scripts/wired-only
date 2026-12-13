@@ -22,14 +22,21 @@ skipped when done, so it's safe to re-run:
    in place, so the link and k3s stay up
 3. the router and the internet answer through the cable
 4. WIRED_MARK written: wifi-watchdog then treats Wi-Fi as the fallback
-5. wlan0's radio off (its phy's rfkill soft switch, detached: the SSH
+5. the boot guard: a oneshot, BOOT_UNIT, that turns wlan0's radio off again
+   at every boot once NetworkManager has started. systemd-rfkill restores
+   the block, but NetworkManager unblocks it a second later (its state file
+   says Wi-Fi is on), and the radio stayed on until wifi-watchdog's 20 good
+   checks, about 5 minutes, with SSH from the laptop hanging (homelab-context
+   gotchas.md). Only while WIRED_MARK exists; the watchdog's fallback is
+   unchanged
+6. wlan0's radio off (its phy's rfkill soft switch, detached: the SSH
    session over Wi-Fi drops). Never `nmcli radio wifi off`, which blocks
    every Wi-Fi device, brick666's monitor dongle (overwatch) included; a
    node turned off that way gets NetworkManager's switch back on first
-6. check over the wired address: SSH answers, the default route is the
+7. check over the wired address: SSH answers, the default route is the
    cable, names resolve
 
---undo: radio on, the mark gone, brick-wired never-default again.
+--undo: radio on, the mark and the boot guard gone, brick-wired never-default again.
 Exits 1 if any step fails.
 """
 
@@ -56,6 +63,8 @@ WIRED_MARK = PurePosixPath("/etc/brick/wired-only")
 WIFI_IFACE = "wlan0"
 # wlan0's own radio (1 blocked); wifi-watchdog switches the same one.
 RFKILL_SOFT = f"/sys/class/net/{WIFI_IFACE}/phy80211/rfkill*/soft"
+BOOT_UNIT = "brick-wired-radio.service"
+BOOT_UNIT_PATH = PurePosixPath("/etc/systemd/system") / BOOT_UNIT
 CHECK_TIMEOUT = 90  # seconds for the node to answer over the cable, Wi-Fi off
 CHECK_EVERY = 5
 
@@ -131,6 +140,36 @@ def radio_cmd(on: bool) -> str:
     return f"sudo systemd-run --unit=wired-only-radio --collect sh -c {shlex.quote(script)}"
 
 
+def boot_unit() -> str:
+    """The boot guard's unit: once NetworkManager's startup is done (it
+    unblocks the radio while it starts), wlan0's radio off. `$$` is a `$` in
+    a systemd command line."""
+    script = (f"nm-online -s -q -t 60; for f in {RFKILL_SOFT}; "
+              'do [ -e "$$f" ] && echo 1 > "$$f"; done; exit 0')
+    return (
+        "[Unit]\n"
+        "Description=Wi-Fi off at boot on a wired-only node (scripts/wired-only)\n"
+        "After=NetworkManager.service\n"
+        f"ConditionPathExists={WIRED_MARK}\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart=/bin/sh -c {shlex.quote(script)}\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n"
+    )
+
+
+def guard_cmd(on: bool) -> str:
+    """Install and enable the boot guard, or disable and remove it."""
+    if on:
+        return (f"printf %s {shlex.quote(boot_unit())} | sudo tee {BOOT_UNIT_PATH} >/dev/null"
+                f" && sudo systemctl daemon-reload && sudo systemctl enable {BOOT_UNIT}")
+    return (f"sudo systemctl disable {BOOT_UNIT} 2>/dev/null; sudo rm -f {BOOT_UNIT_PATH}"
+            " && sudo systemctl daemon-reload")
+
+
 def modify(host: str, device: str, on: bool) -> None:
     args = " ".join(f"{k} {shlex.quote(v)}" for k, v in modify_args(on).items())
     ssh(host, f"sudo nmcli connection modify {WIRED_CONNECTION} {args} && sudo nmcli device reapply {shlex.quote(device)}")
@@ -162,7 +201,8 @@ def move(host: str, dry: bool, say: Say) -> None:
     ssh(host, f"ping -q -c 2 -W 2 -I {link.device} {GATEWAY} >/dev/null")
     say(f"  {link.device} {link.address}, {GATEWAY} answers")
     if dry:
-        say(f"  dry run: would route {host} through {GATEWAY} (metric {WIRED_METRIC}), mark it, turn its Wi-Fi off")
+        say(f"  dry run: would route {host} through {GATEWAY} (metric {WIRED_METRIC}), mark it, "
+            f"install {BOOT_UNIT}, turn its Wi-Fi off")
         return
 
     say("2. the cable's default route")
@@ -176,24 +216,28 @@ def move(host: str, dry: bool, say: Say) -> None:
     say("4. the mark")
     ssh(host, f"sudo mkdir -p {WIRED_MARK.parent} && sudo touch {WIRED_MARK}")
 
-    say(f"5. {WIFI_IFACE}'s radio off (this SSH session goes with it)")
+    say(f"5. the boot guard, {BOOT_UNIT}")
+    ssh(host, guard_cmd(on=True))
+
+    say(f"6. {WIFI_IFACE}'s radio off (this SSH session goes with it)")
     ssh(host, radio_cmd(on=False))
 
-    say(f"6. check over {link.address}")
+    say(f"7. check over {link.address}")
     wait_for_wired(host, link)
     say(f"  {host} reached at {link.address}: default via {link.device}, Wi-Fi off, names resolve")
     say(f"  reach it by name from here: an ssh_config entry, Host {host} / HostName {link.address} / HostKeyAlias {host}")
 
 
 def undo(host: str, dry: bool, say: Say) -> None:
-    say("undo: Wi-Fi on, the mark gone, the cable not the way out")
+    say("undo: Wi-Fi on, the mark and the boot guard gone, the cable not the way out")
     link = wired_link(host)
     if link is None:
         raise Step(f"{host} has no active {WIRED_CONNECTION}")
     if dry:
-        say(f"  dry run: would turn {host}'s Wi-Fi on, remove {WIRED_MARK}, make {WIRED_CONNECTION} never-default")
+        say(f"  dry run: would turn {host}'s Wi-Fi on, remove {WIRED_MARK} and {BOOT_UNIT}, make {WIRED_CONNECTION} never-default")
         return
     ssh(host, f"sudo rm -f {WIRED_MARK}")
+    ssh(host, guard_cmd(on=False))
     ssh(host, radio_cmd(on=True))
     ssh(host, "for i in $(seq 1 30); do ip -o -4 route show default | grep -q wlan0 && exit 0; sleep 2; done; exit 1")
     modify(host, link.device, on=False)
