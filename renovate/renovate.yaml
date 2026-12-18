@@ -47,6 +47,7 @@ data:
       - operations-ivy/overwatch
       - operations-ivy/presto
       - operations-ivy/rpi_lcars
+      - operations-ivy/torgo
       - operations-ivy/wigle-sync
     onboarding: false
     requireConfig: optional

@@ -44,6 +44,7 @@ IMAGES = {
     "lidlesseye-watch": ["lidlesseye-watch"],
     "overwatch": ["overwatch"],
     "presto": ["presto-photos"],  # presto-feed, presto-photos-web and -convert all run it (#98)
+    "torgo": ["torgo-gateway"],  # the pocket AI's gateway
     "wigle-sync": ["wigle-console", "wigle-sync"],
 }
 NO_IMAGES = ("home-assistant",)  # app repos that run someone else's image
