@@ -242,10 +242,6 @@ externals:
     label: ntfy.sh
     domains: [ntfy.sh]
     role: Phone pages from brick-status. Paused since 2026-10-26.
-  - id: chucknorris
-    label: api.chucknorris.io
-    domains: [api.chucknorris.io]
-    role: Where the joke importer gets its jokes.
   - id: nws
     label: weather.gov
     domains: [api.weather.gov]
@@ -309,7 +305,6 @@ flows:
       - {from: "brick69", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "vmagent remote_write through prometheus.brick (node-exporter, backlog)", src: "wigle-sync pi/metrics"}
       - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "textfile collector (control-plane backup times)"}
       - {from: "wigle/wigle-sync", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
-      - {from: "chuck/importer", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
       - {from: "games/brick-games-scan", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
       - {from: "front-door/timeline-feed", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
       - {from: "front-door/deps-feed", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
@@ -379,14 +374,6 @@ flows:
       - {from: "overwatch/overwatch-upnp", to: "overwatch/overwatch-bus", data: "open ports"}
       - {from: "overwatch/overwatch-bus", to: "topic:notifications", data: "security.<feed> heads-ups"}
       - {from: "overwatch/overwatch-web", to: "brick1982", data: "/api/state every 30 s for the panel"}
-  - id: jokes
-    name: Jokes
-    summary: Jenkins starts the importer on demand; it pulls jokes from api.chucknorris.io into Postgres, which the reader serves.
-    hops:
-      - {from: "jenkins/jenkins", to: "chuck/importer", data: "a Job from the suspended CronJob"}
-      - {from: "chucknorris", to: "chuck/importer", data: "jokes (random, by category, by search)"}
-      - {from: "chuck/importer", to: "chuck/postgres", data: "joke rows"}
-      - {from: "chuck/postgres", to: "chuck/reader", data: "jokes"}
   - id: home-in
     name: Home, into Home Assistant
     summary: "What Home Assistant hears: the thermostat over HomeKit, the room sensors, the weather, the calendars, the router, the shopping list page."

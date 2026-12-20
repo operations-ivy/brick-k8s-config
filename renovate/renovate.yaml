@@ -40,7 +40,6 @@ data:
       - operations-ivy/brick-observe
       - operations-ivy/brick-games
       - operations-ivy/brick-panel
-      - operations-ivy/chucks-wisdom
       - operations-ivy/ha-shopping
       - operations-ivy/home-assistant
       - operations-ivy/lidlesseye-watch
