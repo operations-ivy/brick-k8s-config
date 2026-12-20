@@ -34,9 +34,8 @@ spec:
       kind: "*"
 ---
 # apps: the household apps, each from its own repo. Only their own
-# namespaces (plus monitoring, where chucks-wisdom keeps a ServiceMonitor),
-# and no cluster-scoped objects but their Namespace: an app repo can't grant
-# itself RBAC or touch kube-system.
+# namespaces, and no cluster-scoped objects but their Namespace: an app repo
+# can't grant itself RBAC or touch kube-system.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -50,7 +49,6 @@ spec:
     - https://github.com/operations-ivy/overwatch.git
     - https://github.com/operations-ivy/wigle-sync.git
     - https://github.com/operations-ivy/home-assistant.git
-    - https://github.com/operations-ivy/chucks-wisdom.git
     - https://github.com/operations-ivy/presto.git
     - https://github.com/operations-ivy/brick-games.git
     - https://github.com/operations-ivy/lidlesseye-watch.git
@@ -63,12 +61,10 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: games}
     - {server: https://kubernetes.default.svc, namespace: wigle}
     - {server: https://kubernetes.default.svc, namespace: home-assistant}
-    - {server: https://kubernetes.default.svc, namespace: chuck}
     - {server: https://kubernetes.default.svc, namespace: lidlesseye-watch}
     - {server: https://kubernetes.default.svc, namespace: ha-shopping}
     - {server: https://kubernetes.default.svc, namespace: torgo}
     - {server: https://kubernetes.default.svc, namespace: notify}
-    - {server: https://kubernetes.default.svc, namespace: monitoring}
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
