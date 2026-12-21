@@ -1,0 +1,226 @@
+# The room-temperature experiment (the user, 2026-12-21): brick1982's sensor
+# stick sits inside its case behind a vent, so it reads high. The Presto, with
+# the same sensor stick (a BME280), was set beside it at about 13:50 that day.
+# For one week this records both sticks' temperatures, once a minute, so that
+# brick1982's reading can be corrected by what the Presto read beside it.
+#
+# Every hour the job asks Prometheus for the minutes since the last row it
+# wrote (Prometheus keeps 3 days, so up to 3 days of missed runs fill in) and
+# appends them to /srv/extra/experiments/room-temp/readings.csv on bricktop:
+# time, brick1982_f (panel_room_temperature_fahrenheit), presto_f
+# (presto_room_temperature_fahrenheit). Nothing else. Past END it writes
+# nothing more. A failed run is BrickJobFailed. Deployed by cluster-manifests.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: experiments
+  labels:
+    name: experiments
+---
+# DNS and Prometheus, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: room-temp
+  namespace: experiments
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - {protocol: TCP, port: 9090}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: room-temp-script
+  namespace: experiments
+data:
+  record.py: |
+    """Append the minutes since the last row to the experiment's CSV
+    (experiments/room-temp.yaml): both sensor sticks' temperatures, from
+    Prometheus, one row a minute between START and END."""
+
+    import csv
+    import json
+    import os
+    import sys
+    import urllib.parse
+    import urllib.request
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring:9090")
+    CSV = Path(os.environ.get("CSV", "/data/readings.csv"))
+    START = datetime.fromisoformat(os.environ.get("START", "2026-12-21T14:00:00-05:00"))
+    END = datetime.fromisoformat(os.environ.get("END", "2026-12-28T14:00:00-05:00"))
+    COLUMNS = {
+        "brick1982_f": 'panel_room_temperature_fahrenheit{instance="brick1982"}',
+        "presto_f": 'presto_room_temperature_fahrenheit{instance="presto"}',
+    }
+    STEP = timedelta(minutes=1)
+    CHUNK = timedelta(hours=12)  # 720 points a query, well under Prometheus' 11,000
+    SETTLE = timedelta(minutes=2)  # the newest minutes may not be scraped yet
+
+
+    def last_written(path: Path) -> datetime | None:
+        """The time of the CSV's last row, or None for no rows."""
+        if not path.exists():
+            return None
+        last = None
+        with path.open(newline="") as handle:
+            for row in csv.DictReader(handle):
+                last = row["time"]
+        return datetime.fromisoformat(last) if last else None
+
+
+    def query_range(query: str, start: datetime, end: datetime) -> dict[int, float]:
+        """One series from Prometheus: unix second -> value."""
+        params = urllib.parse.urlencode({
+            "query": query, "start": start.timestamp(), "end": end.timestamp(), "step": STEP.total_seconds(),
+        })
+        with urllib.request.urlopen(f"{PROMETHEUS}/api/v1/query_range?{params}", timeout=30) as response:
+            body = json.load(response)
+        if body.get("status") != "success":
+            raise RuntimeError(f"Prometheus: {body}")
+        series = body["data"]["result"]
+        if len(series) > 1:
+            raise RuntimeError(f"{query} matched {len(series)} series, expected one")
+        return {int(float(stamp)): float(value) for stamp, value in (series[0]["values"] if series else [])}
+
+
+    def rows(start: datetime, end: datetime, fetch=query_range) -> list[dict]:
+        """A row for each minute from start to end (both included) with a reading
+        from either stick; a stick with none that minute is left blank."""
+        values = {column: fetch(query, start, end) for column, query in COLUMNS.items()}
+        out = []
+        moment = start
+        while moment <= end:
+            stamp = int(moment.timestamp())
+            readings = {column: values[column].get(stamp) for column in COLUMNS}
+            if any(value is not None for value in readings.values()):
+                out.append({"time": moment.isoformat(), **{
+                    column: "" if value is None else f"{value:.2f}" for column, value in readings.items()}})
+            moment += STEP
+        return out
+
+
+    def run(now: datetime, path: Path = CSV, fetch=query_range) -> int:
+        """Append what's due; returns the number of rows written."""
+        last = last_written(path)
+        begin = START if last is None else last + STEP
+        until = min(now - SETTLE, END)
+        written = 0
+        new_file = not path.exists()
+        with path.open("a", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["time", *COLUMNS])
+            if new_file:
+                writer.writeheader()
+            while begin <= until:
+                chunk_end = min(begin + CHUNK - STEP, until)
+                chunk = rows(begin, chunk_end, fetch)
+                writer.writerows(chunk)
+                handle.flush()
+                written += len(chunk)
+                begin = chunk_end + STEP
+        return written
+
+
+    def main() -> int:
+        now = datetime.now(START.tzinfo)
+        last = last_written(CSV)
+        if last is not None and last >= END:
+            print(f"room-temp: the experiment ended at {END.isoformat()}; nothing to record")
+            return 0
+        written = run(now)
+        print(f"room-temp: {written} rows appended to {CSV}, up to {last_written(CSV)}")
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: room-temp
+  namespace: experiments
+spec:
+  schedule: "7 * * * *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: room-temp
+        spec:
+          restartPolicy: Never
+          # The CSV is on bricktop's NVMe (/srv/extra), beside the cameras'.
+          nodeSelector:
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            # /srv/extra is owned by uid 1000 (zaphod): only that uid can
+            # write there.
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: record
+              # The same stock Python as deps-feed's, pinned by digest.
+              image: docker.io/library/python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+              imagePullPolicy: IfNotPresent
+              command: [python3, -I, /scripts/record.py]
+              env:
+                - {name: CSV, value: /data/readings.csv}
+                - {name: START, value: "2026-12-21T14:00:00-05:00"}
+                - {name: END, value: "2026-12-28T14:00:00-05:00"}
+              volumeMounts:
+                - {name: data, mountPath: /data}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+          volumes:
+            - name: data
+              hostPath:
+                # Directory: made by hand (uid 1000), never by the job.
+                path: /srv/extra/experiments/room-temp
+                type: Directory
+            - name: scripts
+              configMap:
+                name: room-temp-script
