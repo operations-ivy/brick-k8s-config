@@ -463,6 +463,44 @@ additionalPrometheusRulesMap:
           - record: brick:room_temp_fahrenheit:avg5m
             labels: {sensor: presto}
             expr: avg(avg_over_time(presto_room_temperature_fahrenheit{instance="presto"}[5m]))
+          # Batteries: any Pi with a PiSugar, through brick-cicd-config's
+          # pisugar/ kit (pisugar_*: torgo), and brick69 under wigle-sync's
+          # older names (pi_battery_*), one series per host. The dashboard
+          # "Brick batteries" (brick-cicd-config dashboards/, uid
+          # brick-batteries) reads these. A Pi off Wi-Fi sends its samples
+          # late, after these rules ran: those stretches have only the 72 h
+          # of raw samples.
+          - record: brick:battery_percent:avg5m
+            expr: >-
+              avg by (instance) (avg_over_time(pisugar_battery_percent[5m]))
+              or avg by (instance) (avg_over_time(pi_battery_percent[5m]))
+          - record: brick:battery_volts:avg5m
+            expr: >-
+              avg by (instance) (avg_over_time(pisugar_battery_volts[5m]))
+              or avg by (instance) (avg_over_time(pi_battery_volts[5m]))
+          - record: brick:battery_plugged:max5m
+            expr: >-
+              max by (instance) (max_over_time(pisugar_power_plugged[5m]))
+              or max by (instance) (max_over_time(pi_battery_charging[5m]))
+          # How fast it empties, in percent an hour, over the last 30
+          # minutes; only while nothing was plugged in during them.
+          - record: brick:battery_drain_percent_per_hour:30m
+            expr: >-
+              (
+                -3600 * avg by (instance) (deriv(pisugar_battery_percent[30m]))
+                or -3600 * avg by (instance) (deriv(pi_battery_percent[30m]))
+              )
+              unless on (instance) (
+                (
+                  max by (instance) (max_over_time(pisugar_power_plugged[30m]))
+                  or max by (instance) (max_over_time(pi_battery_charging[30m]))
+                ) == 1
+              )
+          # torgo's face (operations-ivy/torgo device/torgo/metrics.py): the
+          # share of each 5 minutes spent in each state, to split the drain
+          # by what it was doing.
+          - record: brick:torgo_face_state:avg5m
+            expr: avg by (instance, state) (avg_over_time(torgo_face_state[5m]))
   # The stability measures (homelab-context docs/stability.md, "How we'll
   # know"), kept 90 days like the rest of brick:* for the reviews (dashboard
   # "Brick stability", uid brick-stability). Firing counts are Prometheus'
