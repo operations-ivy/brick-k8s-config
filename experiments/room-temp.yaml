@@ -1,8 +1,9 @@
 # The room-temperature experiment (the user, 2026-12-21): brick1982's sensor
 # stick sits inside its case behind a vent, so it reads high. The Presto, with
 # the same sensor stick (a BME280), was set beside it at about 13:50 that day.
-# For one week this records both sticks' temperatures, once a minute, so that
-# brick1982's reading can be corrected by what the Presto read beside it.
+# Until 2027-01-02 14:00 (a week at first; the user extended it) this records
+# both sticks' temperatures, once a minute, so that brick1982's reading can be
+# corrected by what the Presto read beside it.
 #
 # Every hour the job asks Prometheus for the minutes since the last row it
 # wrote (Prometheus keeps 3 days, so up to 3 days of missed runs fill in) and
@@ -67,7 +68,7 @@ data:
     PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring:9090")
     CSV = Path(os.environ.get("CSV", "/data/readings.csv"))
     START = datetime.fromisoformat(os.environ.get("START", "2026-12-21T14:00:00-05:00"))
-    END = datetime.fromisoformat(os.environ.get("END", "2026-12-28T14:00:00-05:00"))
+    END = datetime.fromisoformat(os.environ.get("END", "2027-01-02T14:00:00-05:00"))
     COLUMNS = {
         "brick1982_f": 'panel_room_temperature_fahrenheit{instance="brick1982"}',
         "presto_f": 'presto_room_temperature_fahrenheit{instance="presto"}',
@@ -199,7 +200,7 @@ spec:
               env:
                 - {name: CSV, value: /data/readings.csv}
                 - {name: START, value: "2026-12-21T14:00:00-05:00"}
-                - {name: END, value: "2026-12-28T14:00:00-05:00"}
+                - {name: END, value: "2027-01-02T14:00:00-05:00"}
               volumeMounts:
                 - {name: data, mountPath: /data}
                 - {name: scripts, mountPath: /scripts, readOnly: true}

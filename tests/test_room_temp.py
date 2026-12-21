@@ -52,13 +52,13 @@ class Manifests(unittest.TestCase):
         self.assertEqual(data["hostPath"]["path"], "/srv/extra/experiments/room-temp")
         self.assertEqual(pod["securityContext"]["runAsUser"], 1000)
 
-    def test_the_job_and_the_script_agree_on_the_week(self):
+    def test_the_job_and_the_script_agree_on_the_dates(self):
         [container] = docs()["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
         env = {item["name"]: item["value"] for item in container["env"]}
         self.assertEqual(datetime.fromisoformat(env["START"]), record().START)
         self.assertEqual(datetime.fromisoformat(env["END"]), record().END)
-        self.assertEqual(datetime.fromisoformat(env["END"]) - datetime.fromisoformat(env["START"]),
-                         timedelta(days=7))
+        # A week at first, extended to 2027-01-02 (the user, 2026-12-21).
+        self.assertEqual(datetime.fromisoformat(env["END"]), datetime.fromisoformat("2027-01-02T14:00:00-05:00"))
 
     def test_only_the_two_sticks_temperatures(self):
         self.assertEqual(set(record().COLUMNS), {"brick1982_f", "presto_f"})
