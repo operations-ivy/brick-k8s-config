@@ -2,8 +2,8 @@
 its script (stdlib unittest)."""
 
 import functools
-import importlib.util
 import tempfile
+import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,11 +23,8 @@ def docs() -> dict[str, dict]:
 def record():
     """record.py, loaded from its ConfigMap."""
     source = docs()["ConfigMap"]["data"]["record.py"]
-    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as handle:
-        handle.write(source)
-    spec = importlib.util.spec_from_file_location("record", handle.name)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = types.ModuleType("record")
+    exec(compile(source, "record.py", "exec"), module.__dict__)
     return module
 
 
@@ -59,6 +56,7 @@ class Manifests(unittest.TestCase):
         [container] = docs()["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
         env = {item["name"]: item["value"] for item in container["env"]}
         self.assertEqual(datetime.fromisoformat(env["START"]), record().START)
+        self.assertEqual(datetime.fromisoformat(env["END"]), record().END)
         self.assertEqual(datetime.fromisoformat(env["END"]) - datetime.fromisoformat(env["START"]),
                          timedelta(days=7))
 
@@ -68,12 +66,8 @@ class Manifests(unittest.TestCase):
 
 class Recording(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.csv = Path(self.dir.name) / "readings.csv"
+        self.csv = Path(self.enterContext(tempfile.TemporaryDirectory())) / "readings.csv"
         self.start = record().START
-
-    def tearDown(self):
-        self.dir.cleanup()
 
     def minute(self, count: int) -> datetime:
         return self.start + timedelta(minutes=count)
@@ -82,16 +76,16 @@ class Recording(unittest.TestCase):
         return self.csv.read_text().splitlines()
 
     def test_first_run_writes_a_header_and_every_minute_since_start(self):
-        fetch = fake_fetch({"brick1982_f": {self.minute(n): 81.0 + n for n in range(5)},
-                            "presto_f": {self.minute(n): 75.5 for n in range(5)}})
+        fetch = fake_fetch({"brick1982_f": {self.minute(offset): 81.0 + offset for offset in range(5)},
+                            "presto_f": {self.minute(offset): 75.5 for offset in range(5)}})
         written = record().run(self.minute(6), self.csv, fetch)  # minutes 0-4 are past SETTLE
         self.assertEqual(written, 5)
         self.assertEqual(self.lines()[0], "time,brick1982_f,presto_f")
         self.assertEqual(self.lines()[1], f"{self.start.isoformat()},81.00,75.50")
 
     def test_a_later_run_carries_on_after_the_last_row(self):
-        fetch = fake_fetch({"brick1982_f": {self.minute(n): 81.0 for n in range(20)},
-                            "presto_f": {self.minute(n): 75.0 for n in range(20)}})
+        fetch = fake_fetch({"brick1982_f": {self.minute(offset): 81.0 for offset in range(20)},
+                            "presto_f": {self.minute(offset): 75.0 for offset in range(20)}})
         record().run(self.minute(6), self.csv, fetch)
         written = record().run(self.minute(12), self.csv, fetch)
         self.assertEqual(written, 6)  # minutes 5-10
@@ -108,7 +102,7 @@ class Recording(unittest.TestCase):
 
     def test_nothing_is_recorded_past_the_end(self):
         end = record().END
-        fetch = fake_fetch({"presto_f": {end + timedelta(minutes=n): 75.0 for n in range(-2, 3)}})
+        fetch = fake_fetch({"presto_f": {end + timedelta(minutes=offset): 75.0 for offset in range(-2, 3)}})
         record().run(end + timedelta(hours=1), self.csv, fetch)
         self.assertEqual(self.lines()[-1].split(",")[0], end.isoformat())
 

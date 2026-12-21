@@ -125,10 +125,9 @@ data:
         begin = START if last is None else last + STEP
         until = min(now - SETTLE, END)
         written = 0
-        new_file = not path.exists()
         with path.open("a", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=["time", *COLUMNS])
-            if new_file:
+            if handle.tell() == 0:  # new, or left empty by a killed run
                 writer.writeheader()
             while begin <= until:
                 chunk_end = min(begin + CHUNK - STEP, until)
