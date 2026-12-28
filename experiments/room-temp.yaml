@@ -1,16 +1,20 @@
 # The room-temperature experiment (the user, 2026-12-21): brick1982's sensor
 # stick sits inside its case behind a vent, so it reads high. The Presto, with
 # the same sensor stick (a BME280), was set beside it at about 13:50 that day.
-# Until 2027-01-02 14:00 (a week at first; the user extended it) this records
-# both sticks' temperatures, once a minute, so that brick1982's reading can be
-# corrected by what the Presto read beside it.
+# The first week (readings.csv, 2026-12-21 14:00 to 2026-12-28, kept as it is)
+# gave brick1982's correction: 2.8 F, and more as its CPU warms (brick-panel's
+# room.offset and room.cpu_factor). This now records the check that the two
+# agree once it's applied (the user, 2026-12-28), in a file of its own.
 #
 # Every hour the job asks Prometheus for the minutes since the last row it
 # wrote (Prometheus keeps 3 days, so up to 3 days of missed runs fill in) and
-# appends them to /srv/extra/experiments/room-temp/readings.csv on bricktop:
-# time, brick1982_f (panel_room_temperature_fahrenheit), presto_f
-# (presto_room_temperature_fahrenheit). Nothing else. Past END it writes
-# nothing more. A failed run is BrickJobFailed. Deployed by cluster-manifests.
+# appends them to /srv/extra/experiments/room-temp/corrected.csv on bricktop:
+# time, brick1982_f (panel_room_temperature_fahrenheit, corrected), presto_f
+# (presto_room_temperature_fahrenheit), brick1982_raw_f (the stick's own
+# reading, panel_room_sensor_temperature_fahrenheit: never lose it, the user;
+# blank until brick-panel exports it, when brick1982_f is still raw: the offset
+# was 0). Past END it writes nothing more. A failed run is BrickJobFailed.
+# Deployed by cluster-manifests.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -66,12 +70,13 @@ data:
     from pathlib import Path
 
     PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring:9090")
-    CSV = Path(os.environ.get("CSV", "/data/readings.csv"))
-    START = datetime.fromisoformat(os.environ.get("START", "2026-12-21T14:00:00-05:00"))
-    END = datetime.fromisoformat(os.environ.get("END", "2027-01-02T14:00:00-05:00"))
+    CSV = Path(os.environ.get("CSV", "/data/corrected.csv"))
+    START = datetime.fromisoformat(os.environ.get("START", "2026-12-28T16:00:00-05:00"))
+    END = datetime.fromisoformat(os.environ.get("END", "2027-01-05T14:00:00-05:00"))
     COLUMNS = {
         "brick1982_f": 'panel_room_temperature_fahrenheit{instance="brick1982"}',
         "presto_f": 'presto_room_temperature_fahrenheit{instance="presto"}',
+        "brick1982_raw_f": 'panel_room_sensor_temperature_fahrenheit{instance="brick1982"}',
     }
     STEP = timedelta(minutes=1)
     CHUNK = timedelta(hours=12)  # 720 points a query, well under Prometheus' 11,000
@@ -106,7 +111,7 @@ data:
 
     def rows(start: datetime, end: datetime, fetch=query_range) -> list[dict]:
         """A row for each minute from start to end (both included) with a reading
-        from either stick; a stick with none that minute is left blank."""
+        from either stick; a reading missing that minute is left blank."""
         values = {column: fetch(query, start, end) for column, query in COLUMNS.items()}
         out = []
         moment = start
@@ -198,9 +203,9 @@ spec:
               imagePullPolicy: IfNotPresent
               command: [python3, -I, /scripts/record.py]
               env:
-                - {name: CSV, value: /data/readings.csv}
-                - {name: START, value: "2026-12-21T14:00:00-05:00"}
-                - {name: END, value: "2027-01-02T14:00:00-05:00"}
+                - {name: CSV, value: /data/corrected.csv}
+                - {name: START, value: "2026-12-28T16:00:00-05:00"}
+                - {name: END, value: "2027-01-05T14:00:00-05:00"}
               volumeMounts:
                 - {name: data, mountPath: /data}
                 - {name: scripts, mountPath: /scripts, readOnly: true}

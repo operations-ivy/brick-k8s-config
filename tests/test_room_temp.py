@@ -57,11 +57,13 @@ class Manifests(unittest.TestCase):
         env = {item["name"]: item["value"] for item in container["env"]}
         self.assertEqual(datetime.fromisoformat(env["START"]), record().START)
         self.assertEqual(datetime.fromisoformat(env["END"]), record().END)
-        # A week at first, extended to 2027-01-02 (the user, 2026-12-21).
-        self.assertEqual(datetime.fromisoformat(env["END"]), datetime.fromisoformat("2027-01-02T14:00:00-05:00"))
+        self.assertEqual(Path(env["CSV"]), record().CSV)
 
-    def test_only_the_two_sticks_temperatures(self):
-        self.assertEqual(set(record().COLUMNS), {"brick1982_f", "presto_f"})
+    def test_the_first_weeks_file_is_left_alone(self):
+        self.assertNotEqual(record().CSV.name, "readings.csv")
+
+    def test_both_sticks_and_brick1982s_original_reading(self):
+        self.assertEqual(list(record().COLUMNS), ["brick1982_f", "presto_f", "brick1982_raw_f"])
 
 
 class Recording(unittest.TestCase):
@@ -77,11 +79,12 @@ class Recording(unittest.TestCase):
 
     def test_first_run_writes_a_header_and_every_minute_since_start(self):
         fetch = fake_fetch({"brick1982_f": {self.minute(offset): 81.0 + offset for offset in range(5)},
-                            "presto_f": {self.minute(offset): 75.5 for offset in range(5)}})
+                            "presto_f": {self.minute(offset): 75.5 for offset in range(5)},
+                            "brick1982_raw_f": {self.minute(offset): 84.0 for offset in range(5)}})
         written = record().run(self.minute(6), self.csv, fetch)  # minutes 0-4 are past SETTLE
         self.assertEqual(written, 5)
-        self.assertEqual(self.lines()[0], "time,brick1982_f,presto_f")
-        self.assertEqual(self.lines()[1], f"{self.start.isoformat()},81.00,75.50")
+        self.assertEqual(self.lines()[0], "time,brick1982_f,presto_f,brick1982_raw_f")
+        self.assertEqual(self.lines()[1], f"{self.start.isoformat()},81.00,75.50,84.00")
 
     def test_a_later_run_carries_on_after_the_last_row(self):
         fetch = fake_fetch({"brick1982_f": {self.minute(offset): 81.0 for offset in range(20)},
@@ -97,8 +100,8 @@ class Recording(unittest.TestCase):
         fetch = fake_fetch({"brick1982_f": {self.minute(0): 81.0, self.minute(1): 81.0},
                             "presto_f": {self.minute(0): 75.0}})
         record().run(self.minute(4), self.csv, fetch)
-        self.assertEqual(self.lines()[1:], [f"{self.minute(0).isoformat()},81.00,75.00",
-                                             f"{self.minute(1).isoformat()},81.00,"])
+        self.assertEqual(self.lines()[1:], [f"{self.minute(0).isoformat()},81.00,75.00,",
+                                             f"{self.minute(1).isoformat()},81.00,,"])
 
     def test_nothing_is_recorded_past_the_end(self):
         end = record().END
