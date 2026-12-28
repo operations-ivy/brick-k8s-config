@@ -460,6 +460,12 @@ additionalPrometheusRulesMap:
           - record: brick:room_temp_fahrenheit:avg5m
             labels: {sensor: brick1982}
             expr: avg(avg_over_time(panel_room_temperature_fahrenheit{instance="brick1982"}[5m]))
+          # brick1982's stick before its offset, so the original reading is
+          # kept too (the user, 2026-12-28). Until the offset was applied, the
+          # series above is the original.
+          - record: brick:room_sensor_temp_fahrenheit:avg5m
+            labels: {sensor: brick1982}
+            expr: avg(avg_over_time(panel_room_sensor_temperature_fahrenheit{instance="brick1982"}[5m]))
           - record: brick:room_temp_fahrenheit:avg5m
             labels: {sensor: presto}
             expr: avg(avg_over_time(presto_room_temperature_fahrenheit{instance="presto"}[5m]))
