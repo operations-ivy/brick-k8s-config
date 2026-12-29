@@ -44,8 +44,10 @@ configs:
 
 controller:
   resources:
-    requests: {cpu: 100m, memory: 256Mi}
-    limits: {memory: 768Mi}
+    # It idles at 500-750 MB; syncing seven apps at once took it past 768Mi, and
+    # it restarted over and over with the syncs half done (2026-12-28).
+    requests: {cpu: 100m, memory: 768Mi}
+    limits: {memory: 2Gi}
   metrics:
     enabled: true
     # argocd_app_labels{label_brick_trial="true"}: an app on a branch
