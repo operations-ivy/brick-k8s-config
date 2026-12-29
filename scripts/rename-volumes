@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Keep a node's local-path volumes when the node is renamed (homelab#32).
+
+    scripts/rename-volumes check <node>              # what's there; changes nothing
+    scripts/rename-volumes stop <node> --copy-to <node>:<folder> [--copy-to <host>:<folder>]
+    scripts/rename-volumes undo <node>               # changed your mind: the node isn't renamed yet
+    # rename the node and rejoin it, then:
+    scripts/rename-volumes start <node> <new name>
+
+A PV is pinned to its node's name and the pin can't be edited, so each PV and
+claim is re-created on the same folder under the new name. The folders never
+move. scripts/move-volume does the same for a move between two nodes, and its
+parts are used here.
+
+stop:
+1. preflight: every bound local-path PV on the node, the app that uses it and
+   its Argo CD Application; every PV on Retain. Strimzi's claims are left out:
+   Kafka refills an empty broker from the others (kafka/kafka.yaml)
+2. the plan saved to --state: the manifests and each app's replicas
+3. Argo CD paused, `root` first (it would put the others' policies back)
+4. the apps stopped and their pods gone
+5. each folder copied to --copy-to and compared by checksum. A folder on the
+   node's other drive is quickest (nothing crosses the network) and keeps the
+   outage short; one on another host outlives the node. Give both: the first
+   gets every volume, any other gets those under --small megabytes
+A failure, Ctrl-C or a dropped terminal starts the apps again and resumes
+Argo CD. If part of that fails too, the plan is kept: `undo` tries again.
+
+start:
+1. preflight: the new node is Ready with the storage label, the old Node
+   object is gone, and every folder on it matches the checksums from stop
+2. each claim and PV deleted and re-created under the new name, and bound
+3. the apps started, Ready on the new node
+4. Argo CD resumed, `root` last
+Safe to re-run: a volume that's already on the new name is skipped. After a
+failure Argo CD stays paused, so nothing syncs over half a job.
+
+Exits 1 if any step fails, saying where it stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import shlex
+import signal
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+
+def load_move_volume() -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("move_volume", str(Path(__file__).resolve().parent / "move-volume"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("move_volume", loader))
+    sys.modules["move_volume"] = module  # @dataclass looks its module up there
+    loader.exec_module(module)
+    return module
+
+
+mv = load_move_volume()
+Step = mv.Step
+Say = Callable[[str], None]
+
+STATE = Path.home() / ".cache" / "rename-volumes"
+STRIMZI = "strimzi.io/cluster"
+STORAGE_LABEL = "chuck.io/storage-node"
+
+
+# Pure parts (tests/test_rename_volumes.py).
+
+def volumes_on(node: str, pvs: list[dict]) -> list[dict]:
+    """The bound local-path PVs pinned to node."""
+    return [pv for pv in pvs if mv.pv_node(pv) == node and pv["status"].get("phase") == "Bound"
+            and pv["spec"].get("storageClassName") == mv.STORAGE_CLASS]
+
+
+def unsafe(pvs: list[dict]) -> list[str]:
+    """PVs whose folder would go with their claim."""
+    return [pv["metadata"]["name"] for pv in pvs if pv["spec"].get("persistentVolumeReclaimPolicy") != "Retain"]
+
+
+def deletes_claims(statefulset: dict) -> bool:
+    """True if scaling it down deletes its claims, as Loki's chart once did."""
+    policy = statefulset["spec"].get("persistentVolumeClaimRetentionPolicy") or {}
+    return policy.get("whenScaled") == "Delete"
+
+
+def argo_order(apps: list[str | None]) -> list[str]:
+    """The Applications to pause, in order: root, then each app once."""
+    return list(dict.fromkeys([mv.ROOT_APP, *(app for app in apps if app)]))
+
+
+def split_target(target: str) -> tuple[str, str]:
+    """<host>:<absolute folder>."""
+    host, _, folder = target.partition(":")
+    if not host or not folder.startswith("/") or folder == "/":
+        raise Step(f"--copy-to is <host>:</folder>, not {target!r}")
+    return host, folder
+
+
+def copies_for(size: int, targets: list[str], small: int) -> list[str]:
+    """Where a volume of size bytes is copied: the first target, and the others if it's small."""
+    return targets if size < small * 1_000_000 else targets[:1]
+
+
+def label(entry: dict) -> str:
+    claim = entry["pvc"]["metadata"]
+    return f"{claim['namespace']}/{claim['name']}"
+
+
+def as_app(entry: dict) -> mv.App:
+    return mv.App(**entry["app"])
+
+
+# Steps.
+
+def checksums(host: str, folder: str) -> str:
+    """One checksum over every file's name and contents under folder."""
+    return mv.ssh(host, f"sudo bash -c {shlex.quote(checksum_script(folder))}").strip()
+
+
+def checksum_script(folder: str) -> str:
+    return (f"set -eo pipefail; cd {shlex.quote(folder)}; "
+            "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1")
+
+
+def copy_out(source: str, folder: str, host: str, target: str) -> None:
+    """tar folder from source into target on host: on the node itself, or through here."""
+    if host == source:
+        script = f"mkdir -p {shlex.quote(target)} && cp -a {shlex.quote(folder)}/. {shlex.quote(target)}/ && sync"
+        mv.ssh(host, f"sudo sh -c {shlex.quote(script)}")
+        return
+    with subprocess.Popen(mv.ssh_cmd(source, f"sudo tar -C {shlex.quote(folder)} -cf - ."),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as sender:
+        receiver = subprocess.run(
+            mv.ssh_cmd(host, f"sudo mkdir -p {shlex.quote(target)} && sudo tar -C {shlex.quote(target)} -xpf -"),
+            stdin=sender.stdout, capture_output=True, text=True)
+        sender.stdout.close()
+        errors = sender.stderr.read().decode().strip()
+        sent = sender.wait()
+    if sent or receiver.returncode:
+        raise Step(f"copy of {folder} failed: {errors} {receiver.stderr.strip()}".strip())
+
+
+def survey(node: str, say: Say) -> list[dict]:
+    """Each volume on node with its claim and app, ready to be saved."""
+    pvs = volumes_on(node, mv.kjson("get", "pv")["items"])
+    if bad := unsafe(pvs):
+        raise Step(f"not on Retain, so stopping could delete data: {', '.join(bad)}")
+    entries = []
+    for pv in pvs:
+        claim = pv["spec"]["claimRef"]
+        pvc = mv.kjson("-n", claim["namespace"], "get", "pvc", claim["name"])
+        name = f"{claim['namespace']}/{claim['name']}"
+        if STRIMZI in pvc["metadata"].get("labels", {}):
+            say(f"  {name}: Kafka's, left out (it refills from the other brokers)")
+            continue
+        pods = mv.users(claim["namespace"], claim["name"])
+        if not pods:
+            raise Step(f"no pod uses {name}: handle it by hand first")
+        app = mv.owner_app(claim["namespace"], pods[0])
+        if app.kind == "StatefulSet" and deletes_claims(mv.kjson("-n", claim["namespace"], "get", "statefulset", app.name)):
+            raise Step(f"{app.name} deletes its claims when scaled down (whenScaled: Delete): set it to Retain first")
+        files, size = mv.tree(node, mv.pv_path(pv))
+        say(f"  {name}: {app.kind} {app.name} x{app.replicas} (Argo CD {app.argo}), {files} files, {size / 1e6:.1f} MB")
+        entries.append({"pv": pv, "pvc": pvc, "app": vars(app), "bytes": size})
+    if not entries:
+        raise Step(f"no volumes to keep on {node}")
+    return entries
+
+
+def start_apps(entries: list[dict]) -> None:
+    for entry in entries:
+        mv.scale(entry["pvc"]["metadata"]["namespace"], as_app(entry), entry["app"]["replicas"])
+
+
+def resume(argo: list[str], say: Say) -> None:
+    """Auto-sync back on, root last; every one is tried."""
+    failed = []
+    for name in reversed(argo):
+        try:
+            mv.set_auto_sync(name, True)
+        except Step as error:
+            failed.append(name)
+            say(f"  {name}: NOT resumed, turn its auto-sync back on by hand ({error})")
+    if failed:
+        raise Step(f"Argo CD still paused: {', '.join(failed)}")
+
+
+def put_back(plan: dict, state: Path, say: Say) -> None:
+    """Undo a stop: every part is tried, and the plan is kept if any fails."""
+    say("  starting the apps again and resuming Argo CD")
+    failed = []
+    for entry in plan["volumes"]:
+        try:
+            start_apps([entry])
+        except Step as error:
+            failed.append(entry["app"]["name"])
+            say(f"  {entry['app']['name']} did NOT start again ({error})")
+    try:
+        resume(plan["argo"], say)
+    except Step:
+        failed.append("Argo CD")
+    if failed:
+        raise Step(f"not put back: {', '.join(failed)}. The plan is kept in {state}: "
+                   f"scripts/rename-volumes undo {plan['node']}")
+    state.unlink()
+
+
+def undo(node: str, state: Path, say: Say) -> None:
+    if not state.exists():
+        raise Step(f"no {state}: nothing to undo")
+    plan = json.loads(state.read_text())
+    if plan["node"] != node:
+        raise Step(f"{state} is a stop of {plan['node']}, not {node}")
+    if node not in [item["metadata"]["name"] for item in mv.kjson("get", "nodes")["items"]]:
+        raise Step(f"{node} isn't in the cluster: its volumes need start, or the old name back")
+    put_back(plan, state, say)
+    say(f"done. Any copies stay at {', '.join(plan['copies'])}")
+
+
+def interrupted(number: int, _frame: object) -> None:
+    raise KeyboardInterrupt(signal.Signals(number).name)
+
+
+def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> None:
+    if state.exists():
+        raise Step(f"{state} exists: an earlier stop wasn't finished with start. Move it away if it's stale")
+    say("1. preflight")
+    entries = survey(node, say)
+    for host, folder in map(split_target, targets):
+        try:
+            mv.ssh(host, f"sudo test ! -e {shlex.quote(folder)}")  # never over an older copy
+        except Step as error:
+            raise Step(f"{host}:{folder} is already there (an earlier copy?), or {host} doesn't answer: {error}") from error
+    argo = argo_order([entry["app"]["argo"] for entry in entries])
+
+    say(f"2. the plan saved to {state}")
+    state.parent.mkdir(parents=True, exist_ok=True)
+    plan = {"node": node, "copies": targets, "argo": argo, "copied": False, "volumes": entries}
+    state.write_text(json.dumps(plan, indent=1))
+
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupted)
+    try:
+        say(f"3. Argo CD paused: {', '.join(argo)}")
+        for name in argo:
+            mv.set_auto_sync(name, False)
+
+        say("4. stopped")
+        for entry in entries:
+            mv.scale(entry["pvc"]["metadata"]["namespace"], as_app(entry), 0)
+        for entry in entries:
+            claim = entry["pvc"]["metadata"]
+            mv.wait(f"{label(entry)}'s pods to go", lambda claim=claim: not mv.users(claim["namespace"], claim["name"]))
+
+        say("5. copied")
+        for entry in entries:
+            path = mv.pv_path(entry["pv"])
+            entry["checksum"] = checksums(node, path)
+            for host, folder in map(split_target, copies_for(entry["bytes"], targets, small)):
+                target = f"{folder}/{Path(path).name}"
+                copy_out(node, path, host, target)
+                if checksums(host, target) != entry["checksum"]:
+                    raise Step(f"{label(entry)}: the copy on {host} differs from the original")
+                say(f"  {label(entry)}: the same on {host}")
+        state.write_text(json.dumps(plan | {"copied": True}, indent=1))
+    except BaseException as error:  # Ctrl-C and a dropped terminal too
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)  # nothing stops the putting back
+        say(f"  stop failed: {error or type(error).__name__}")
+        put_back(plan, state, say)
+        raise
+    say(f"done: {node} can be renamed. Then: scripts/rename-volumes start {node} <new name>")
+
+
+def rebind(entry: dict, node: str) -> None:
+    pv, pvc = entry["pv"], entry["pvc"]
+    namespace, claim = pvc["metadata"]["namespace"], pvc["metadata"]["name"]
+    mv.kubectl("-n", namespace, "delete", "pvc", claim, "--wait=true", "--ignore-not-found", "--timeout=60s")
+    mv.kubectl("delete", "pv", pv["metadata"]["name"], "--wait=true", "--ignore-not-found", "--timeout=60s")
+    # create, not apply: see move-volume, step 5
+    mv.kubectl("create", "-f", "-", stdin=json.dumps(mv.moved_pv(pv, node)))
+    mv.kubectl("create", "-f", "-", stdin=json.dumps(mv.moved_pvc(pvc)))
+    mv.wait(f"{label(entry)} to bind",
+            lambda: mv.kjson("-n", namespace, "get", "pvc", claim)["status"].get("phase") == "Bound", 120)
+
+
+def start(old: str, new: str, state: Path, say: Say) -> None:
+    say("1. preflight")
+    if not state.exists():
+        raise Step(f"no {state}: run stop first")
+    plan = json.loads(state.read_text())
+    if plan["node"] != old or not plan["copied"]:
+        raise Step(f"{state} isn't a finished stop of {old}")
+    nodes = {node["metadata"]["name"]: node for node in mv.kjson("get", "nodes")["items"]}
+    if old in nodes:
+        raise Step(f"the Node object {old} is still there: delete it once {new} has joined")
+    if new not in nodes or not any(condition["type"] == "Ready" and condition["status"] == "True"
+                                   for condition in nodes[new]["status"]["conditions"]):
+        raise Step(f"{new} isn't Ready")
+    if nodes[new]["metadata"]["labels"].get(STORAGE_LABEL) != "true":
+        raise Step(f"{new} lacks {STORAGE_LABEL}=true: its apps couldn't be placed")
+    entries = plan["volumes"]
+    current = {pv["metadata"]["name"]: pv for pv in mv.kjson("get", "pv")["items"]}
+    due = [entry for entry in entries
+           if (pv := current.get(entry["pv"]["metadata"]["name"])) is None or mv.pv_node(pv) != new
+           or pv["status"].get("phase") != "Bound"]
+    for entry in due:
+        if checksums(new, mv.pv_path(entry["pv"])) != entry["checksum"]:
+            raise Step(f"{label(entry)}: its folder on {new} isn't what stop left. Copies: {', '.join(plan['copies'])}")
+    say(f"  {len(due)} of {len(entries)} volumes to re-create, every folder as it was")
+
+    say(f"2. re-created on {new}")
+    for entry in due:
+        rebind(entry, new)
+        say(f"  {label(entry)} bound")
+
+    say("3. started")
+    start_apps(entries)
+    for entry in entries:
+        claim = entry["pvc"]["metadata"]
+
+        def ready(claim=claim) -> bool:
+            pods = mv.users(claim["namespace"], claim["name"])
+            return bool(pods) and all(mv.pod_ready(pod, new) for pod in pods)
+        mv.wait(f"{entry['app']['name']} Ready on {new}", ready)
+        say(f"  {entry['app']['name']} Ready")
+
+    say("4. Argo CD resumed")
+    resume(plan["argo"], say)
+    finished = state.with_name(f"{state.stem}.done.json")
+    state.rename(finished)
+    say(f"done. The copies stay at {', '.join(plan['copies'])}, the manifests in {finished}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Keep a node's local-path volumes when the node is renamed.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("check", "stop", "undo", "start"):
+        command = commands.add_parser(name)
+        command.add_argument("node", help="the node's old name")
+        if name == "stop":
+            command.add_argument("--copy-to", required=True, action="append", metavar="HOST:FOLDER",
+                                 help="a new folder for the copies; repeat it for a second place")
+            command.add_argument("--small", type=int, default=500, help="megabytes a volume may have to go to the "
+                                 "second place too (default 500)")
+        if name == "start":
+            command.add_argument("new", help="the node's new name")
+        command.add_argument("--state", type=Path, help=f"the saved plan (default {STATE}/<node>.json)")
+    args = parser.parse_args()
+    state = args.state or STATE / f"{args.node}.json"
+    try:
+        match args.command:
+            case "check":
+                survey(args.node, print)
+            case "stop":
+                stop(args.node, args.copy_to, args.small, state, print)
+            case "undo":
+                undo(args.node, state, print)
+            case "start":
+                start(args.node, args.new, state, print)
+    except Step as error:
+        print(f"rename-volumes: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
