@@ -134,9 +134,11 @@ def radio_rules() -> dict[str, str]:
 # reads 0 RPM; BrickNodeHot catches it dying. Its curve starts at 35 °C, so the
 # fan never stops, at a quiet PWM 100 (the default first level is 75 from
 # 50 °C); the higher levels stay the defaults.
+QUIET_CASE_FAN = ("dtparam=cooling_fan=on", "dtparam=fan_temp0=35000",
+                  "dtparam=fan_temp0_hyst=5000", "dtparam=fan_temp0_speed=100")
 CASE_FANS = {
-    "brick666": ("dtparam=cooling_fan=on", "dtparam=fan_temp0=35000",
-                 "dtparam=fan_temp0_hyst=5000", "dtparam=fan_temp0_speed=100"),
+    "brick666": QUIET_CASE_FAN,  # until it's renamed sprawl-worker-1
+    "sprawl-worker-1": QUIET_CASE_FAN,
 }
 FIRMWARE_CONFIG = "/boot/firmware/config.txt"
 

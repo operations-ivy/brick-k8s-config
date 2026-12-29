@@ -364,6 +364,9 @@ class JoinWorkerTests(unittest.TestCase):
                 config = yaml.safe_load((SCRIPTS.parent / values).read_text())
                 self.assertIn(toleration, config[section]["tolerations"])
 
+    def test_a_renamed_node_keeps_its_case_fan(self):
+        self.assertEqual(join_worker.CASE_FANS["sprawl-worker-1"], join_worker.CASE_FANS["brick666"])
+
     def test_case_fan_appends_once_and_replaces_old_values(self):
         fan = join_worker.CASE_FANS["brick666"]
         stock = "arm_64bit=1\n[pi5]\ndtoverlay=nospi10\n[all]\n"
