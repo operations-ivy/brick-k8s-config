@@ -60,7 +60,7 @@ spec:
           priorityClassName: media-batch
           # The movies are on bricktop's /srv/extra (ssd2).
           nodeSelector:
-            kubernetes.io/hostname: bricktop
+            chuck.io/desktop: "true"
           tolerations:
             - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
           automountServiceAccountToken: false

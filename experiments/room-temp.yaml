@@ -183,7 +183,7 @@ spec:
           restartPolicy: Never
           # The CSV is on bricktop's NVMe (/srv/extra), beside the cameras'.
           nodeSelector:
-            kubernetes.io/hostname: bricktop
+            chuck.io/desktop: "true"
           tolerations:
             - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
           automountServiceAccountToken: false

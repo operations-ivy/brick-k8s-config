@@ -59,9 +59,10 @@ REPOS = [
     "brick-games", "lidlesseye-watch", "ha-shopping", "torgo-gateway",
 ]
 # Every k3s node, by name (the router's DNS; validate --cluster checks the list).
-# brick420 is being renamed sprawl-worker-2: both are listed, and the one that
-# isn't in the cluster is skipped.
-NODES = ["brick420", "sprawl-worker-2", "brick2000", "sprawl-worker-1", "brickronomicon", "bricktop"]
+# bricktop is being renamed sprawl-worker-3 and brickronomicon sprawl-control-1:
+# both names are listed, and the ones that aren't in the cluster are skipped.
+NODES = ["sprawl-control-1", "sprawl-worker-1", "sprawl-worker-2", "sprawl-worker-3", "brick2000",
+         "brickronomicon", "bricktop"]
 SSH_USER = "zaphod"
 DOCKER_SSH = os.environ.get("PRUNE_DOCKER_SSH", "")
 HUB = "https://hub.docker.com/v2"

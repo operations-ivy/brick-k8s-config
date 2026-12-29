@@ -56,6 +56,13 @@ class PureTest(unittest.TestCase):
         self.assertEqual(rv.copies_for(1_000_000, targets, 500), targets)
         self.assertEqual(rv.copies_for(3_451_800_000, targets, 500), targets[:1])
 
+    def test_a_cronjob_on_the_volume_is_named(self):
+        def job(name, claim_name):
+            volumes = [{"persistentVolumeClaim": {"claimName": claim_name}}]
+            return {"metadata": {"name": name}, "spec": {"schedule": "30 3 * * *", "jobTemplate": {
+                "spec": {"template": {"spec": {"volumes": volumes}}}}}}
+        self.assertEqual(rv.cronjobs_on("games", [job("scan", "games"), job("other", "photos")]), ["scan (30 3 * * *)"])
+
     def test_a_copy_needs_a_host_and_a_real_folder(self):
         self.assertEqual(rv.split_target("old:/srv/copy"), ("old", "/srv/copy"))
         for bad in ("/srv/copy", "old:", "old:copy", "old:/"):
@@ -89,10 +96,13 @@ class FlowTest(unittest.TestCase):
         self.nodes = [node("new", **STORAGE)]
         self.sums = {}
         self.running = True
+        self.apps = {}
         self.when_scaled = "Retain"
+        self.pods = [{"metadata": {"name": "loki-0"}, "status": {"phase": "Running"}}]
+        self.finished = []
         app = rv.mv.App("StatefulSet", "loki", 1, "loki")
-        fakes = {"kjson": self.kjson, "kubectl": self.kubectl, "users": lambda *_: [{"pod": 1}] if self.running else [],
-                 "owner_app": lambda *_: app, "tree": lambda *_: (3, 1000), "ssh": lambda *_: "",
+        fakes = {"kjson": self.kjson, "kubectl": self.kubectl, "users": lambda *_: (self.pods if self.running else []) + self.finished,
+                 "owner_app": lambda _, pod: self.apps.get(pod["metadata"]["name"], app), "tree": lambda *_: (3, 1000), "ssh": lambda *_: "",
                  "scale": self.scale, "pod_ready": lambda *_: True,
                  "set_auto_sync": lambda name, on: self.log.append(f"argo {name} {'on' if on else 'off'}")}
         for name, fake in fakes.items():
@@ -104,6 +114,8 @@ class FlowTest(unittest.TestCase):
     def kjson(self, *args):
         if "pvc" in args:
             return self.claims[args[-1]]
+        if "cronjobs" in args:
+            return {"items": []}
         if "statefulset" in args:
             return {"spec": {"persistentVolumeClaimRetentionPolicy": {"whenScaled": self.when_scaled}}}
         return {"items": self.nodes if "nodes" in args else self.pvs}
@@ -195,6 +207,26 @@ class FlowTest(unittest.TestCase):
         with self.assertRaisesRegex(rv.Step, "isn't in the cluster"):
             rv.undo("old", self.state, self.said.append)
         self.assertTrue(self.state.exists())
+
+    def test_a_shared_volume_stops_and_starts_every_app_once(self):
+        self.pods.append({"metadata": {"name": "viewer-0"}, "status": {"phase": "Running"}})
+        self.apps["viewer-0"] = rv.mv.App("Deployment", "viewer", 1, "loki")
+        self.stop()
+        self.assertEqual(self.log[:4], ["argo root off", "argo loki off", "scale loki 0", "scale viewer 0"])
+        self.log.clear()
+        rv.start("old", "new", self.state, self.said.append)
+        self.assertEqual([line for line in self.log if line.startswith("scale")], ["scale loki 1", "scale viewer 1"])
+
+    def test_a_finished_jobs_pod_is_ignored_and_a_running_one_refused(self):
+        job = {"metadata": {"name": "scan-1", "ownerReferences": [{"kind": "Job"}]}, "status": {"phase": "Succeeded"}}
+        self.finished = [job]
+        self.stop()
+        self.state.unlink()
+        self.log.clear()
+        self.running, job["status"]["phase"] = True, "Running"
+        with self.assertRaisesRegex(rv.Step, "Job is running"):
+            self.stop()
+        self.assertEqual(self.log, [])
 
     def test_stop_refuses_an_app_that_deletes_its_claims(self):
         self.when_scaled = "Delete"

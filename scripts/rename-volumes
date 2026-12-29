@@ -13,8 +13,9 @@ move. scripts/move-volume does the same for a move between two nodes, and its
 parts are used here.
 
 stop:
-1. preflight: every bound local-path PV on the node, the app that uses it and
-   its Argo CD Application; every PV on Retain. Strimzi's claims are left out:
+1. preflight: every bound local-path PV on the node, the apps that use it and
+   their Argo CD Applications; every PV on Retain; no Job running on one.
+   A CronJob on one is only named: don't start near its time. Strimzi's claims are left out:
    Kafka refills an empty broker from the others (kafka/kafka.yaml)
 2. the plan saved to --state: the manifests and each app's replicas
 3. Argo CD paused, `root` first (it would put the others' policies back)
@@ -112,8 +113,30 @@ def label(entry: dict) -> str:
     return f"{claim['namespace']}/{claim['name']}"
 
 
-def as_app(entry: dict) -> mv.App:
-    return mv.App(**entry["app"])
+def apps_of(entries: list[dict]) -> list[tuple[str, mv.App]]:
+    """Every app on the volumes, once each, with its namespace."""
+    found = {}
+    for entry in entries:
+        namespace = entry["pvc"]["metadata"]["namespace"]
+        for app in entry["apps"]:
+            found[namespace, app["kind"], app["name"]] = (namespace, mv.App(**app))
+    return list(found.values())
+
+
+def running(pods: list[dict]) -> list[dict]:
+    """The pods that hold their volumes: a finished Job's pod doesn't."""
+    return [pod for pod in pods if pod["status"].get("phase") not in ("Succeeded", "Failed")]
+
+
+def cronjobs_on(claim: str, cronjobs: list[dict]) -> list[str]:
+    """The CronJobs that would mount claim, with their schedules."""
+    return [f"{job['metadata']['name']} ({job['spec']['schedule']})" for job in cronjobs
+            if any(volume.get("persistentVolumeClaim", {}).get("claimName") == claim
+                   for volume in job["spec"]["jobTemplate"]["spec"]["template"]["spec"].get("volumes", []))]
+
+
+def of_a_job(pod: dict) -> bool:
+    return any(owner["kind"] == "Job" for owner in pod["metadata"].get("ownerReferences", []))
 
 
 # Steps.
@@ -159,23 +182,27 @@ def survey(node: str, say: Say) -> list[dict]:
         if STRIMZI in pvc["metadata"].get("labels", {}):
             say(f"  {name}: Kafka's, left out (it refills from the other brokers)")
             continue
-        pods = mv.users(claim["namespace"], claim["name"])
+        pods = running(mv.users(claim["namespace"], claim["name"]))
+        if jobs := [pod["metadata"]["name"] for pod in pods if of_a_job(pod)]:
+            raise Step(f"a Job is running on {name} ({', '.join(jobs)}): wait for it")
         if not pods:
             raise Step(f"no pod uses {name}: handle it by hand first")
-        app = mv.owner_app(claim["namespace"], pods[0])
-        if app.kind == "StatefulSet" and deletes_claims(mv.kjson("-n", claim["namespace"], "get", "statefulset", app.name)):
-            raise Step(f"{app.name} deletes its claims when scaled down (whenScaled: Delete): set it to Retain first")
+        apps = []
+        for pod in pods:
+            if (app := mv.owner_app(claim["namespace"], pod)) not in apps:
+                apps.append(app)
+        for app in apps:
+            if app.kind == "StatefulSet" and deletes_claims(mv.kjson("-n", claim["namespace"], "get", "statefulset", app.name)):
+                raise Step(f"{app.name} deletes its claims when scaled down (whenScaled: Delete): set it to Retain first")
         files, size = mv.tree(node, mv.pv_path(pv))
-        say(f"  {name}: {app.kind} {app.name} x{app.replicas} (Argo CD {app.argo}), {files} files, {size / 1e6:.1f} MB")
-        entries.append({"pv": pv, "pvc": pvc, "app": vars(app), "bytes": size})
+        names = ", ".join(f"{app.kind} {app.name} x{app.replicas} (Argo CD {app.argo})" for app in apps)
+        say(f"  {name}: {names}, {files} files, {size / 1e6:.1f} MB")
+        entries.append({"pv": pv, "pvc": pvc, "apps": [vars(app) for app in apps], "bytes": size, "pods": len(pods)})
+        if cronjobs := cronjobs_on(claim["name"], mv.kjson("-n", claim["namespace"], "get", "cronjobs")["items"]):
+            say(f"    mind its CronJobs, which this doesn't stop: {', '.join(cronjobs)}")
     if not entries:
         raise Step(f"no volumes to keep on {node}")
     return entries
-
-
-def start_apps(entries: list[dict]) -> None:
-    for entry in entries:
-        mv.scale(entry["pvc"]["metadata"]["namespace"], as_app(entry), entry["app"]["replicas"])
 
 
 def resume(argo: list[str], say: Say) -> None:
@@ -195,12 +222,12 @@ def put_back(plan: dict, state: Path, say: Say) -> None:
     """Undo a stop: every part is tried, and the plan is kept if any fails."""
     say("  starting the apps again and resuming Argo CD")
     failed = []
-    for entry in plan["volumes"]:
+    for namespace, app in apps_of(plan["volumes"]):
         try:
-            start_apps([entry])
+            mv.scale(namespace, app, app.replicas)
         except Step as error:
-            failed.append(entry["app"]["name"])
-            say(f"  {entry['app']['name']} did NOT start again ({error})")
+            failed.append(app.name)
+            say(f"  {app.name} did NOT start again ({error})")
     try:
         resume(plan["argo"], say)
     except Step:
@@ -237,7 +264,7 @@ def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> No
             mv.ssh(host, f"sudo test ! -e {shlex.quote(folder)}")  # never over an older copy
         except Step as error:
             raise Step(f"{host}:{folder} is already there (an earlier copy?), or {host} doesn't answer: {error}") from error
-    argo = argo_order([entry["app"]["argo"] for entry in entries])
+    argo = argo_order([app.argo for _, app in apps_of(entries)])
 
     say(f"2. the plan saved to {state}")
     state.parent.mkdir(parents=True, exist_ok=True)
@@ -252,11 +279,11 @@ def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> No
             mv.set_auto_sync(name, False)
 
         say("4. stopped")
-        for entry in entries:
-            mv.scale(entry["pvc"]["metadata"]["namespace"], as_app(entry), 0)
+        for namespace, app in apps_of(entries):
+            mv.scale(namespace, app, 0)
         for entry in entries:
             claim = entry["pvc"]["metadata"]
-            mv.wait(f"{label(entry)}'s pods to go", lambda claim=claim: not mv.users(claim["namespace"], claim["name"]))
+            mv.wait(f"{label(entry)}'s pods to go", lambda claim=claim: not running(mv.users(claim["namespace"], claim["name"])))
 
         say("5. copied")
         for entry in entries:
@@ -321,15 +348,16 @@ def start(old: str, new: str, state: Path, say: Say) -> None:
         say(f"  {label(entry)} bound")
 
     say("3. started")
-    start_apps(entries)
+    for namespace, app in apps_of(entries):
+        mv.scale(namespace, app, app.replicas)
     for entry in entries:
         claim = entry["pvc"]["metadata"]
 
-        def ready(claim=claim) -> bool:
-            pods = mv.users(claim["namespace"], claim["name"])
-            return bool(pods) and all(mv.pod_ready(pod, new) for pod in pods)
-        mv.wait(f"{entry['app']['name']} Ready on {new}", ready)
-        say(f"  {entry['app']['name']} Ready")
+        def ready(claim=claim, wanted=entry["pods"]) -> bool:
+            pods = [pod for pod in running(mv.users(claim["namespace"], claim["name"])) if not of_a_job(pod)]
+            return len(pods) >= wanted and all(mv.pod_ready(pod, new) for pod in pods)
+        mv.wait(f"{label(entry)}'s apps to be Ready on {new}", ready)
+        say(f"  {', '.join(app['name'] for app in entry['apps'])} Ready")
 
     say("4. Argo CD resumed")
     resume(plan["argo"], say)

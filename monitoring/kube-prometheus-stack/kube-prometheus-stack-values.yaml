@@ -675,11 +675,11 @@ additionalPrometheusRulesMap:
           - alert: BrickExtraNotMounted
             expr: >-
               (
-                absent(node_filesystem_size_bytes{node="bricktop", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"})
-                or (count(node_filesystem_size_bytes{node="bricktop", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"}) < 5)
-                or (max(node_filesystem_device_error{node="bricktop", mountpoint=~"/srv/ssd2|/srv/extra/.+"}) == 1)
+                absent(node_filesystem_size_bytes{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"})
+                or (count(node_filesystem_size_bytes{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"}) < 5)
+                or (max(node_filesystem_device_error{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/ssd2|/srv/extra/.+"}) == 1)
               )
-              and on () (max(up{job="node-exporter", node="bricktop"}) == 1)
+              and on () (max(up{job="node-exporter", node=~"bricktop|sprawl-worker-3"}) == 1)
             for: 3m
             labels:
               severity: warning

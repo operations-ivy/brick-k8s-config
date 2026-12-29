@@ -207,6 +207,9 @@ deleted with it (Loki's logs went that way, homelab-context gotchas.md).
   `scripts/move-volume`. To rename the node under them: `scripts/rename-volumes
   check|stop|undo|start` (its docstring has the steps), which re-creates each PV and
   claim on the same folder; Kafka's are left out, its brokers refill.
+- Pods that need bricktop itself (its GPU, disks or Wi-Fi) select the label
+  `chuck.io/desktop=true`, set by hand on the node, not its name, so a rename
+  doesn't touch them.
 
 ## Dependency updates (Renovate)
 
