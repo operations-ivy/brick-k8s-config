@@ -3,6 +3,7 @@
 
     scripts/rename-volumes check <node>              # what's there; changes nothing
     scripts/rename-volumes stop <node> --copy-to <node>:<folder> [--copy-to <host>:<folder>]
+    scripts/rename-volumes undo <node>               # changed your mind: the node isn't renamed yet
     # rename the node and rejoin it, then:
     scripts/rename-volumes start <node> <new name>
 
@@ -22,7 +23,8 @@ stop:
    node's other drive is quickest (nothing crosses the network) and keeps the
    outage short; one on another host outlives the node. Give both: the first
    gets every volume, any other gets those under --small megabytes
-A failure, or Ctrl-C, starts the apps again and resumes Argo CD.
+A failure, Ctrl-C or a dropped terminal starts the apps again and resumes
+Argo CD. If part of that fails too, the plan is kept: `undo` tries again.
 
 start:
 1. preflight: the new node is Ready with the storage label, the old Node
@@ -43,13 +45,15 @@ import importlib.machinery
 import importlib.util
 import json
 import shlex
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 
-def load_move_volume():
+def load_move_volume() -> ModuleType:
     loader = importlib.machinery.SourceFileLoader("move_volume", str(Path(__file__).resolve().parent / "move-volume"))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("move_volume", loader))
     sys.modules["move_volume"] = module  # @dataclass looks its module up there
@@ -79,6 +83,12 @@ def unsafe(pvs: list[dict]) -> list[str]:
     return [pv["metadata"]["name"] for pv in pvs if pv["spec"].get("persistentVolumeReclaimPolicy") != "Retain"]
 
 
+def deletes_claims(statefulset: dict) -> bool:
+    """True if scaling it down deletes its claims, as Loki's chart once did."""
+    policy = statefulset["spec"].get("persistentVolumeClaimRetentionPolicy") or {}
+    return policy.get("whenScaled") == "Delete"
+
+
 def argo_order(apps: list[str | None]) -> list[str]:
     """The Applications to pause, in order: root, then each app once."""
     return list(dict.fromkeys([mv.ROOT_APP, *(app for app in apps if app)]))
@@ -102,7 +112,7 @@ def label(entry: dict) -> str:
     return f"{claim['namespace']}/{claim['name']}"
 
 
-def as_app(entry: dict):
+def as_app(entry: dict) -> mv.App:
     return mv.App(**entry["app"])
 
 
@@ -110,11 +120,11 @@ def as_app(entry: dict):
 
 def checksums(host: str, folder: str) -> str:
     """One checksum over every file's name and contents under folder."""
-    return mv.ssh(host, f"sudo sh -c {shlex.quote(checksum_script(folder))}").strip()
+    return mv.ssh(host, f"sudo bash -c {shlex.quote(checksum_script(folder))}").strip()
 
 
 def checksum_script(folder: str) -> str:
-    return (f"set -e; cd {shlex.quote(folder)}; "
+    return (f"set -eo pipefail; cd {shlex.quote(folder)}; "
             "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1")
 
 
@@ -153,6 +163,8 @@ def survey(node: str, say: Say) -> list[dict]:
         if not pods:
             raise Step(f"no pod uses {name}: handle it by hand first")
         app = mv.owner_app(claim["namespace"], pods[0])
+        if app.kind == "StatefulSet" and deletes_claims(mv.kjson("-n", claim["namespace"], "get", "statefulset", app.name)):
+            raise Step(f"{app.name} deletes its claims when scaled down (whenScaled: Delete): set it to Retain first")
         files, size = mv.tree(node, mv.pv_path(pv))
         say(f"  {name}: {app.kind} {app.name} x{app.replicas} (Argo CD {app.argo}), {files} files, {size / 1e6:.1f} MB")
         entries.append({"pv": pv, "pvc": pvc, "app": vars(app), "bytes": size})
@@ -179,15 +191,40 @@ def resume(argo: list[str], say: Say) -> None:
         raise Step(f"Argo CD still paused: {', '.join(failed)}")
 
 
-def put_back(entries: list[dict], argo: list[str], say: Say) -> None:
-    """Undo a stop that didn't finish: every part is tried."""
-    say("  not finished: starting the apps again and resuming Argo CD")
-    for entry in entries:
+def put_back(plan: dict, state: Path, say: Say) -> None:
+    """Undo a stop: every part is tried, and the plan is kept if any fails."""
+    say("  starting the apps again and resuming Argo CD")
+    failed = []
+    for entry in plan["volumes"]:
         try:
             start_apps([entry])
         except Step as error:
-            say(f"  {entry['app']['name']} did NOT start again: scale it to {entry['app']['replicas']} by hand ({error})")
-    resume(argo, say)
+            failed.append(entry["app"]["name"])
+            say(f"  {entry['app']['name']} did NOT start again ({error})")
+    try:
+        resume(plan["argo"], say)
+    except Step:
+        failed.append("Argo CD")
+    if failed:
+        raise Step(f"not put back: {', '.join(failed)}. The plan is kept in {state}: "
+                   f"scripts/rename-volumes undo {plan['node']}")
+    state.unlink()
+
+
+def undo(node: str, state: Path, say: Say) -> None:
+    if not state.exists():
+        raise Step(f"no {state}: nothing to undo")
+    plan = json.loads(state.read_text())
+    if plan["node"] != node:
+        raise Step(f"{state} is a stop of {plan['node']}, not {node}")
+    if node not in [item["metadata"]["name"] for item in mv.kjson("get", "nodes")["items"]]:
+        raise Step(f"{node} isn't in the cluster: its volumes need start, or the old name back")
+    put_back(plan, state, say)
+    say(f"done. Any copies stay at {', '.join(plan['copies'])}")
+
+
+def interrupted(number: int, _frame: object) -> None:
+    raise KeyboardInterrupt(signal.Signals(number).name)
 
 
 def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> None:
@@ -196,7 +233,10 @@ def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> No
     say("1. preflight")
     entries = survey(node, say)
     for host, folder in map(split_target, targets):
-        mv.ssh(host, f"sudo test ! -e {shlex.quote(folder)}")  # never over an older copy
+        try:
+            mv.ssh(host, f"sudo test ! -e {shlex.quote(folder)}")  # never over an older copy
+        except Step as error:
+            raise Step(f"{host}:{folder} is already there (an earlier copy?), or {host} doesn't answer: {error}") from error
     argo = argo_order([entry["app"]["argo"] for entry in entries])
 
     say(f"2. the plan saved to {state}")
@@ -204,7 +244,8 @@ def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> No
     plan = {"node": node, "copies": targets, "argo": argo, "copied": False, "volumes": entries}
     state.write_text(json.dumps(plan, indent=1))
 
-    finished = False
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupted)
     try:
         say(f"3. Argo CD paused: {', '.join(argo)}")
         for name in argo:
@@ -228,11 +269,12 @@ def stop(node: str, targets: list[str], small: int, state: Path, say: Say) -> No
                     raise Step(f"{label(entry)}: the copy on {host} differs from the original")
                 say(f"  {label(entry)}: the same on {host}")
         state.write_text(json.dumps(plan | {"copied": True}, indent=1))
-        finished = True
-    finally:
-        if not finished:
-            put_back(entries, argo, say)
-            state.unlink()
+    except BaseException as error:  # Ctrl-C and a dropped terminal too
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)  # nothing stops the putting back
+        say(f"  stop failed: {error or type(error).__name__}")
+        put_back(plan, state, say)
+        raise
     say(f"done: {node} can be renamed. Then: scripts/rename-volumes start {node} <new name>")
 
 
@@ -299,7 +341,7 @@ def start(old: str, new: str, state: Path, say: Say) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Keep a node's local-path volumes when the node is renamed.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "stop", "start"):
+    for name in ("check", "stop", "undo", "start"):
         command = commands.add_parser(name)
         command.add_argument("node", help="the node's old name")
         if name == "stop":
@@ -318,6 +360,8 @@ def main() -> int:
                 survey(args.node, print)
             case "stop":
                 stop(args.node, args.copy_to, args.small, state, print)
+            case "undo":
+                undo(args.node, state, print)
             case "start":
                 start(args.node, args.new, state, print)
     except Step as error:

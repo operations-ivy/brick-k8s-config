@@ -3,6 +3,8 @@
 import importlib.machinery
 import importlib.util
 import json
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +63,21 @@ class PureTest(unittest.TestCase):
                 rv.split_target(bad)
 
 
+    def test_a_dropped_terminal_is_an_interrupt(self):
+        with self.assertRaisesRegex(KeyboardInterrupt, "SIGHUP"):
+            rv.interrupted(signal.SIGHUP, None)
+
+    def test_a_checksum_that_couldnt_read_everything_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "a b").write_text("x")
+
+            def check(script):
+                return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+            script = rv.checksum_script(folder)
+            self.assertEqual(check(script).returncode, 0)
+            self.assertNotEqual(check(script.replace("xargs -0 -r sha256sum", "xargs -0 -r false")).returncode, 0)
+
+
 class FlowTest(unittest.TestCase):
     """stop and start against a fake cluster that logs every change."""
 
@@ -72,6 +89,7 @@ class FlowTest(unittest.TestCase):
         self.nodes = [node("new", **STORAGE)]
         self.sums = {}
         self.running = True
+        self.when_scaled = "Retain"
         app = rv.mv.App("StatefulSet", "loki", 1, "loki")
         fakes = {"kjson": self.kjson, "kubectl": self.kubectl, "users": lambda *_: [{"pod": 1}] if self.running else [],
                  "owner_app": lambda *_: app, "tree": lambda *_: (3, 1000), "ssh": lambda *_: "",
@@ -79,18 +97,22 @@ class FlowTest(unittest.TestCase):
                  "set_auto_sync": lambda name, on: self.log.append(f"argo {name} {'on' if on else 'off'}")}
         for name, fake in fakes.items():
             self.enterContext(mock.patch.object(rv.mv, name, fake))
+        self.enterContext(mock.patch.object(rv.signal, "signal"))
         self.enterContext(mock.patch.object(rv, "checksums", lambda host, folder: self.sums.get(host, "same")))
         self.enterContext(mock.patch.object(rv, "copy_out", lambda *args: self.log.append(f"copy {args[2]}")))
 
     def kjson(self, *args):
         if "pvc" in args:
             return self.claims[args[-1]]
+        if "statefulset" in args:
+            return {"spec": {"persistentVolumeClaimRetentionPolicy": {"whenScaled": self.when_scaled}}}
         return {"items": self.nodes if "nodes" in args else self.pvs}
 
     def kubectl(self, *args, stdin=None):
         body = json.loads(stdin) if stdin else None
         if body and body["kind"] == "PersistentVolume":
-            self.pvs = [body | {"status": {"phase": "Bound"}}]
+            others = [pv for pv in self.pvs if pv["metadata"]["name"] != body["metadata"]["name"]]
+            self.pvs = [*others, body | {"status": {"phase": "Bound"}}]
         self.log.append(f"create {body['kind']}" if body else " ".join(word for word in args if not word.startswith("-")))
         return ""
 
@@ -132,7 +154,7 @@ class FlowTest(unittest.TestCase):
         rv.start("old", "new", self.state, self.said.append)
         self.assertEqual(self.log, ["monitoring delete pvc loki", "delete pv pv-loki", "create PersistentVolume",
                                     "create PersistentVolumeClaim", "scale loki 1", "argo loki on", "argo root on"])
-        self.assertEqual(rv.mv.pv_node(self.pvs[0]), "new")
+        self.assertEqual({pv["metadata"]["name"]: rv.mv.pv_node(pv) for pv in self.pvs}, {"pv-loki": "new", "pv-kafka-1": "old"})
         self.assertFalse(self.state.exists())
 
     def test_start_skips_a_volume_already_there(self):
@@ -141,6 +163,44 @@ class FlowTest(unittest.TestCase):
         self.log.clear()
         rv.start("old", "new", self.state, self.said.append)
         self.assertEqual(self.log, ["scale loki 1", "argo loki on", "argo root on"])
+
+    def test_start_redoes_only_the_volume_a_failed_run_left(self):
+        self.pvs.append(volume("tempo"))
+        self.claims["tempo"] = claim("tempo")
+        self.stop()
+        self.pvs = [volume("loki", node="new"), volume("tempo", node="new", phase="Available")]
+        self.log.clear()
+        rv.start("old", "new", self.state, self.said.append)
+        self.assertEqual([line for line in self.log if line.startswith("delete pv")], ["delete pv pv-tempo"])
+
+    def test_a_failed_recovery_shows_the_cause_and_keeps_the_plan_for_undo(self):
+        self.nodes = [node("old", **STORAGE)]
+        self.sums["bricktop"] = "different"
+        works = self.scale
+
+        def broken(namespace, app, replicas):
+            if replicas:
+                raise rv.Step("API down")
+            works(namespace, app, replicas)
+        with mock.patch.object(rv.mv, "scale", broken), self.assertRaisesRegex(rv.Step, "not put back: loki"):
+            self.stop()
+        self.assertTrue(any("bricktop differs" in line for line in self.said))
+        self.assertEqual(self.log[-2:], ["argo loki on", "argo root on"])  # tried all the same
+        rv.undo("old", self.state, self.said.append)
+        self.assertIn("scale loki 1", self.log)
+        self.assertFalse(self.state.exists())
+
+    def test_undo_refuses_once_the_node_is_renamed(self):
+        self.stop()
+        with self.assertRaisesRegex(rv.Step, "isn't in the cluster"):
+            rv.undo("old", self.state, self.said.append)
+        self.assertTrue(self.state.exists())
+
+    def test_stop_refuses_an_app_that_deletes_its_claims(self):
+        self.when_scaled = "Delete"
+        with self.assertRaisesRegex(rv.Step, "whenScaled"):
+            self.stop()
+        self.assertEqual(self.log, [])
 
     def test_start_touches_nothing_until_all_is_well(self):
         self.stop()

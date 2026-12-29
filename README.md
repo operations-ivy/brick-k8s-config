@@ -205,7 +205,7 @@ deleted with it (Loki's logs went that way, homelab-context gotchas.md).
   `storage/local-path.yaml` with k3s (its `local-storage.yaml` names it).
 - A volume is pinned to its node's name. To move one to another node:
   `scripts/move-volume`. To rename the node under them: `scripts/rename-volumes
-  check|stop|start` (its docstring has the steps), which re-creates each PV and
+  check|stop|undo|start` (its docstring has the steps), which re-creates each PV and
   claim on the same folder; Kafka's are left out, its brokers refill.
 
 ## Dependency updates (Renovate)
