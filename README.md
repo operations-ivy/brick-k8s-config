@@ -1,8 +1,10 @@
 # brick-k8s-config
 
 Cluster-level infrastructure for the k3s cluster: Raspberry Pi 5s and an
-amd64 desktop (`brickronomicon` the control plane since 2026-12-06, before it
-`brick420`; `brick420`, `brick2000`, `sprawl-worker-1` and `bricktop` workers). Anything specific to the
+amd64 desktop (`sprawl-control-1` the control plane since 2026-12-06, before it
+`sprawl-worker-2`; `sprawl-worker-2`, `brick2000`, `sprawl-worker-1` and `sprawl-worker-3` workers).
+Until 2026-12-28 they were brickronomicon, brick420, brick666 and bricktop
+(control-1, worker-2, worker-1, worker-3; homelab#30). Anything specific to the
 `chucks-wisdom` app itself (Postgres, reader, importer) lives in that repo,
 not here — this repo covers the cluster and would stay useful even if a
 different app replaced chuck.
@@ -30,8 +32,8 @@ nodes (Spegel)").
 
 The hosts also share a wired segment, a GS308 switch on 10.77.0.0/24 with
 static addresses, and k3s runs over it ("Host-to-host traffic on the
-cable"). The router can't reach the switch, so **bricktop is the segment's
-way out** (2026-12-09): `scripts/gateway bricktop` masquerades 10.77.0.0/24
+cable"). The router can't reach the switch, so **sprawl-worker-3 is the segment's
+way out** (2026-12-09): `scripts/gateway sprawl-worker-3` masquerades 10.77.0.0/24
 out its Wi-Fi (an nft table of its own, `brick_gateway`, loaded by
 `brick-gateway.service`; never `/etc/nftables.conf`, whose `flush ruleset`
 would wipe k3s' rules). Until a node's default route moves onto the cable,
@@ -69,7 +71,7 @@ A Pi 5 whose case fan the firmware doesn't detect (sprawl-worker-1's) is listed 
 always-on first level). Without them the fan never runs. By hand, append
 them under a final `[all]` and reboot.
 
-An amd64 node (bricktop, the first) joins with the taint
+An amd64 node (sprawl-worker-3, the first) joins with the taint
 `chuck.io/amd64=true:NoSchedule` in its `/etc/rancher/k3s/config.yaml`
 (`node-taint`, read only when the node registers), because most images here
 are built for arm64 only. Nothing lands on it unless it tolerates the taint:
@@ -82,9 +84,9 @@ cgroup on) and installs curl if it's missing.
 
 ### GPU node (NVIDIA)
 
-bricktop has an RTX 2060 (#136). The cluster schedules it as `nvidia.com/gpu: 1`
+sprawl-worker-3 has an RTX 2060 (#136). The cluster schedules it as `nvidia.com/gpu: 1`
 through NVIDIA's device plugin (`nvidia/`), which needs three things on the
-host first. Done on bricktop 2026-11-29 (Debian 13, Secure Boot off, so the
+host first. Done on sprawl-worker-3 2026-11-29 (Debian 13, Secure Boot off, so the
 DKMS module needs no signing):
 
 1. **Driver:** `non-free-firmware` in apt's sources (the GSP firmware is
@@ -169,7 +171,7 @@ uncordon. Leave the pods with local-path volumes where they are.
 
 `sprawl-worker-1` (`brick666` until 2026-12-28; the former wardriving Pi 5, SD card) joined this way on
 2026-10-08. Some of the old k3s add-ons (CoreDNS, local-path-provisioner,
-Traefik) tolerate the control-plane taint, so cordon `brickronomicon` too when
+Traefik) tolerate the control-plane taint, so cordon `sprawl-control-1` too when
 moving them, or they land there.
 
 ### Removing a node
@@ -207,13 +209,13 @@ deleted with it (Loki's logs went that way, homelab-context gotchas.md).
   `scripts/move-volume`. To rename the node under them: `scripts/rename-volumes
   check|stop|undo|start` (its docstring has the steps), which re-creates each PV and
   claim on the same folder; Kafka's are left out, its brokers refill.
-- Pods that need bricktop itself (its GPU, disks or Wi-Fi) select the label
+- Pods that need sprawl-worker-3 itself (its GPU, disks or Wi-Fi) select the label
   `chuck.io/desktop=true`, set by hand on the node, not its name, so a rename
   doesn't touch them.
 
 ## Dependency updates (Renovate)
 
-`renovate/renovate.yaml`: Renovate, self-hosted, a CronJob on bricktop every
+`renovate/renovate.yaml`: Renovate, self-hosted, a CronJob on sprawl-worker-3 every
 Saturday at 06:00 ET, opens update PRs in every homelab repo it lists, from
 one global config (no `renovate.json` in the repos, no onboarding PRs). Per
 repo: one PR for the minor and patch updates together, one per Argo CD chart,
@@ -232,7 +234,7 @@ brick-cicd-config#31. k3s' embedded registry mirror (Spegel) has each node
 serve the images it already has to the others, so a pull goes to a peer
 first and to the registry only when no node has the image.
 
-- `embedded-registry: true` in the server's (brickronomicon's) `/etc/rancher/k3s/config.yaml`.
+- `embedded-registry: true` in the server's (sprawl-control-1's) `/etc/rancher/k3s/config.yaml`.
 - `k3s/registries.yaml` as `/etc/rancher/k3s/registries.yaml` on every node:
   a registry listed there with no endpoints is shared between peers.
   `scripts/join-worker` installs it on workers (and restarts a running agent
@@ -240,7 +242,7 @@ first and to the registry only when no node has the image.
   `sudo systemctl restart k3s` (the server) or `k3s-agent` (workers), one node at
   a time.
 - No extra disk: peers are served from containerd's existing content store
-  (measured 2026-11-07: 1.2/5.3/3.3 GB on brick420/brick2000/brick666). It
+  (measured 2026-11-07: 1.2/5.3/3.3 GB on sprawl-worker-2/brick2000/brick666). It
   can't help with an image no node has, or one kubelet's GC removed
   everywhere; a pull-through cache would (not built).
 - Peers talk on TCP 5001 (the nodes have no firewall); images tagged
@@ -248,13 +250,13 @@ first and to the registry only when no node has the image.
 
 ## Keep workloads off the control plane
 
-The single control plane (brickronomicon) runs on an SD card with a SQLite
+The single control plane (sprawl-control-1) runs on an SD card with a SQLite
 datastore, so a busy pod there can stall the API server for the whole
 cluster. It's tainted so only DaemonSets (which tolerate it) run there:
 
 ```bash
-kubectl taint node brickronomicon node-role.kubernetes.io/control-plane=:NoSchedule
-# brickronomicon also sets it in its config.yaml (node-taint), so it survives a re-register.
+kubectl taint node sprawl-control-1 node-role.kubernetes.io/control-plane=:NoSchedule
+# sprawl-control-1 also sets it in its config.yaml (node-taint), so it survives a re-register.
 ```
 
 Applied 2026-10-08, after moving the Pushgateway's volume off it. A pod with a
@@ -283,13 +285,13 @@ node's wired one (next section).
 
 ## Host-to-host traffic on the cable
 
-Wi-Fi alone made one big transfer between nodes (films to bricktop at
+Wi-Fi alone made one big transfer between nodes (films to sprawl-worker-3 at
 5 MB/s) queue the sender's ssh, shares and k3s behind it for seconds. So
 every node is also on a GS308 switch: 10.77.0.0/24, a static
 `brick-wired` NetworkManager connection (never-default, IPv6 off), no
 gateway, so the internet and the front door's kube-vip addresses stay on
 Wi-Fi. k3s uses the cable: `node-ip` is the wired address,
-`flannel-iface` its port (`eno2` on bricktop), and agents dial the server
+`flannel-iface` its port (`eno2` on sprawl-worker-3), and agents dial the server
 at `https://10.77.0.20:6443` (`K3S_URL` in
 `/etc/systemd/system/k3s-agent.service.env`; the server's `tls-san` lists
 10.77.0.20). `scripts/join-worker` does all of it, and a re-run moves an
@@ -298,11 +300,11 @@ NotReady: Wi-Fi doesn't carry k3s any more.
 
 | Node | Wired |
 | --- | --- |
-| brickronomicon (control plane; brick420 until 2026-12-06) | 10.77.0.20 |
+| sprawl-control-1 (control plane; sprawl-worker-2 until 2026-12-06) | 10.77.0.20 |
 | brick2000 | 10.77.0.21 |
 | sprawl-worker-1 | 10.77.0.22 |
-| bricktop | 10.77.0.23 (`eno2`) |
-| brick420 | 10.77.0.24 |
+| sprawl-worker-3 | 10.77.0.23 (`eno2`) |
+| sprawl-worker-2 | 10.77.0.24 |
 | brick9000 (not in the cluster) | 10.77.0.30 |
 
 ## Verify
@@ -396,7 +398,7 @@ retired.)
   `backend`), the nginx `gateway`, memcached-based caching, MinIO, the test
   suite, and the canary are all disabled — this is a single pod writing to a
   10Gi PVC, scheduled on `brick2000` (`chuck.io/storage-node=true`, same as
-  Postgres) so it doesn't compete with `brick420`'s small SD card. Install:
+  Postgres) so it doesn't compete with `sprawl-worker-2`'s small SD card. Install:
 
   ```bash
   helm repo add grafana https://grafana.github.io/helm-charts
@@ -453,7 +455,7 @@ retired.)
   (`nfd/node-feature-rules.yaml`), so a capture DaemonSet follows the dongle
   between nodes within about a minute. It discovers only USB and PCI display controllers, and applies only
   its rules (this one and the GPU's, `pci-10de.present`), so nodes don't collect NFD's default labels. The master stays
-  off brick420. The dongle's USB ID is also in `scripts/join-worker`
+  off sprawl-worker-2. The dongle's USB ID is also in `scripts/join-worker`
   (`MONITOR_RADIOS`), which names it `wlmon0` and keeps NetworkManager off it.
   Install:
 
@@ -653,7 +655,7 @@ detail; keys 1-6 switch views.
 ### No more .local names
 
 The last one, `grafana.local`, was retired on 2026-10-10 once wigle-console
-0.1.6 linked to `https://grafana.brick.nozdormu.cloud` instead. brick420 no
+0.1.6 linked to `https://grafana.brick.nozdormu.cloud` instead. sprawl-worker-2 no
 longer announces anything over mDNS (its `mdns-alias@.service` unit is gone).
 brick9000 still answers `jenkins.local` with a redirect, from brick-cicd-config.
 
@@ -686,7 +688,7 @@ v0.8; use `brick2000-arm64` instead.
 
 ## Movies: 480p copies for the Retroid (media/)
 
-Movies live on bricktop in `/srv/extra/movies/library` (its ssd2, any folder
+Movies live on sprawl-worker-3 in `/srv/extra/movies/library` (its ssd2, any folder
 layout; on brick2000's USB drive until 2026-12-10). The `movies-480p` CronJob
 (namespace `media`) makes a 480p H.264/AAC MP4 of each one in
 `/srv/extra/movies/480p`, at the same relative path,
@@ -695,7 +697,7 @@ the same picture there.
 
 - **When:** every 30 minutes it converts whatever is new, one file at a time.
   A file changed in the last 10 minutes (still being copied in) waits.
-- **Gentle:** two of bricktop's sixteen threads, `nice 19`, and the `media-batch`
+- **Gentle:** two of sprawl-worker-3's sixteen threads, `nice 19`, and the `media-batch`
   PriorityClass (below every other pod, never preempts). About 1.2-1.7x real
   time per movie.
 - **Safe:** a copy is written to a dotted `.part` file and renamed when done;
@@ -716,14 +718,14 @@ the same picture there.
 - **Making a copy again:** `touch <copy>.redo` beside it (`X.mp4.redo`). The
   CronJob or a worker encodes it again; the old copy stays until the new
   one replaces it in one rename, then the marker goes.
-- **The workers run on bricktop** (`media/convert-workers.yaml`, since
+- **The workers run on sprawl-worker-3** (`media/convert-workers.yaml`, since
   2026-11-30: heavy compute runs some pods there): two, six threads each.
   They read originals straight from `/srv/extra/movies/library` and send
   copies back to `movies-convert-server`, on the same node. `RATE` is
   200M there; it was 2M while the server was on brick2000's Wi-Fi. The
   CronJob converts too.
 - **Where `/srv/extra` lives** (since 2026-12-10, replacing brick2000's USB
-  `/extra`): bricktop's NVMe root holds `brick-games`, `cameras` and
+  `/extra`): sprawl-worker-3's NVMe root holds `brick-games`, `cameras` and
   `backups`; `games`, `movies`, `music`, `music_files` and `wd` are bind
   mounts from `/srv/ssd2/extra` (fstab, `x-systemd.requires-mounts-for`),
   over `chattr +i` empty mountpoints, so a missing ssd2 can't be written
@@ -771,12 +773,12 @@ Pis:
   10Gi volume on `brick2000`.
 - **journald**, every node: `/etc/systemd/journald.conf.d/retention.conf`
   sets `MaxRetentionSec=4day` plus a hard `SystemMaxUse` size cap as a
-  belt-and-suspenders limit (`300M` on `brick420` — only 20G free on its SD
+  belt-and-suspenders limit (`300M` on `sprawl-worker-2` — only 20G free on its SD
   card; `2G` on `brick2000`, which has far more headroom; `1G` on `sprawl-worker-1`,
   an SD card with plenty free). Raspberry Pi OS
   on Trixie ships `40-rpi-volatile-storage.conf` (`Storage=volatile`), so
   without `Storage=persistent` the journal is lost on every reboot and these
-  limits never apply; `brick420` lost the evidence of the 2026-09-29 DNS
+  limits never apply; `sprawl-worker-2` lost the evidence of the 2026-09-29 DNS
   outage that way. Not tracked as a
   manifest since it's host config, not cluster config — reapply by hand if
   either Pi is ever reimaged:
@@ -787,7 +789,7 @@ Pis:
   [Journal]
   Storage=persistent
   MaxRetentionSec=4day
-  SystemMaxUse=<300M on brick420, 2G on brick2000, 1G on sprawl-worker-1>
+  SystemMaxUse=<300M on sprawl-worker-2, 2G on brick2000, 1G on sprawl-worker-1>
   EOF
   sudo systemctl restart systemd-journald"
   ```

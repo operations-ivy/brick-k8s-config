@@ -37,7 +37,7 @@ def node(name, ready="True", **labels):
     return {"metadata": {"name": name, "labels": labels}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
 
 
-STORAGE = {rv.STORAGE_LABEL: "true"}
+STORAGE = {"chuck.io/storage-node": "true"}
 
 
 class PureTest(unittest.TestCase):
@@ -55,6 +55,11 @@ class PureTest(unittest.TestCase):
         targets = ["old:/srv/data/copy", "bricktop:/srv/copy"]
         self.assertEqual(rv.copies_for(1_000_000, targets, 500), targets)
         self.assertEqual(rv.copies_for(3_451_800_000, targets, 500), targets[:1])
+
+    def test_what_an_app_asks_of_its_node(self):
+        self.assertEqual(rv.node_selector({"spec": {"template": {"spec": {"nodeSelector": STORAGE}}}}), STORAGE)
+        self.assertEqual(rv.node_selector({"spec": {"nodeSelector": STORAGE}}), STORAGE)  # a Prometheus
+        self.assertEqual(rv.node_selector({"spec": {"template": {"spec": {}}}}), {})
 
     def test_a_cronjob_on_the_volume_is_named(self):
         def job(name, claim_name):
@@ -117,7 +122,10 @@ class FlowTest(unittest.TestCase):
         if "cronjobs" in args:
             return {"items": []}
         if "statefulset" in args:
-            return {"spec": {"persistentVolumeClaimRetentionPolicy": {"whenScaled": self.when_scaled}}}
+            return {"spec": {"persistentVolumeClaimRetentionPolicy": {"whenScaled": self.when_scaled},
+                             "template": {"spec": {"nodeSelector": STORAGE}}}}
+        if "deployment" in args:
+            return {"spec": {"template": {"spec": {}}}}
         return {"items": self.nodes if "nodes" in args else self.pvs}
 
     def kubectl(self, *args, stdin=None):
