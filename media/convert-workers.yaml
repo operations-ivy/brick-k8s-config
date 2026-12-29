@@ -30,7 +30,7 @@ spec:
     spec:
       priorityClassName: media-batch
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/desktop: "true"
       tolerations:
         - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       automountServiceAccountToken: false
@@ -123,7 +123,7 @@ spec:
     spec:
       priorityClassName: media-batch
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/desktop: "true"
       # bricktop is tainted amd64; the ffmpeg image is multi-arch.
       tolerations:
         - key: chuck.io/amd64

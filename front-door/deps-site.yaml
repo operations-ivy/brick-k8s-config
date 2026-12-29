@@ -1133,8 +1133,8 @@ data:
         links:
           - {to: switch, medium: wired}
           - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
-      - id: brick420
-        label: brick420
+      - id: sprawl-worker-2
+        label: sprawl-worker-2
         kind: node
         segment: wired
         addresses: [10.77.0.24, 192.168.1.183]

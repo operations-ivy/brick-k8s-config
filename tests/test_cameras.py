@@ -29,7 +29,7 @@ class Manifests(unittest.TestCase):
         pod = docs()["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
         [container] = pod["containers"]
         self.assertIn("@sha256:", container["image"])
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertEqual(pod["nodeSelector"], {"chuck.io/desktop": "true"})
         self.assertIn({"key": "chuck.io/amd64", "operator": "Equal", "value": "true", "effect": "NoSchedule"},
                       pod["tolerations"])
         [cameras] = [v for v in pod["volumes"] if "hostPath" in v]

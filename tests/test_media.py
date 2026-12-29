@@ -57,7 +57,7 @@ class MediaTest(unittest.TestCase):
         # The server beside the movies (/srv/extra, since 2026-12-10), the workers as
         # heavy compute (the user, 2026-11-30): both on bricktop, past its amd64 taint.
         for pod in (server, worker):
-            self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+            self.assertEqual(pod["nodeSelector"], {"chuck.io/desktop": "true"})
             self.assertIn(AMD64, pod["tolerations"])
             self.assertEqual(pod["priorityClassName"], "media-batch")
             self.assertTrue(pod["securityContext"]["runAsNonRoot"])
@@ -87,7 +87,7 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(container["resources"]["limits"]["cpu"], threads)
         self.assertLessEqual(int(threads), 4)
         self.assertIn("@sha256:", container["image"])
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertEqual(pod["nodeSelector"], {"chuck.io/desktop": "true"})
         self.assertIn(AMD64, pod["tolerations"])
         [movies] = [v for v in pod["volumes"] if "hostPath" in v]
         self.assertEqual(movies["hostPath"]["path"], "/srv/extra/movies")
@@ -278,7 +278,7 @@ class ColdCopyTest(unittest.TestCase):
         [self.container] = self.pod["containers"]
 
     def test_bricktop_copies_nightly_capped_and_never_deletes(self):
-        self.assertEqual(self.pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertEqual(self.pod["nodeSelector"], {"chuck.io/desktop": "true"})
         self.assertIn(AMD64, self.pod["tolerations"])
         self.assertEqual(self.cron["concurrencyPolicy"], "Forbid")
         _, _, script = self.container["command"]

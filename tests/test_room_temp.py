@@ -47,7 +47,7 @@ class Manifests(unittest.TestCase):
         pod = docs()["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
         [container] = pod["containers"]
         self.assertIn("@sha256:", container["image"])
-        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "bricktop"})
+        self.assertEqual(pod["nodeSelector"], {"chuck.io/desktop": "true"})
         [data] = [volume for volume in pod["volumes"] if "hostPath" in volume]
         self.assertEqual(data["hostPath"]["path"], "/srv/extra/experiments/room-temp")
         self.assertEqual(pod["securityContext"]["runAsUser"], 1000)

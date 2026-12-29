@@ -83,9 +83,9 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
-                  - key: kubernetes.io/hostname
+                  - key: chuck.io/desktop  # bricktop, by its label
                     operator: In
-                    values: [bricktop]
+                    values: ["true"]
       tolerations:
         - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       containers:

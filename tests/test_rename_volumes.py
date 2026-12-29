@@ -89,10 +89,13 @@ class FlowTest(unittest.TestCase):
         self.nodes = [node("new", **STORAGE)]
         self.sums = {}
         self.running = True
+        self.apps = {}
         self.when_scaled = "Retain"
+        self.pods = [{"metadata": {"name": "loki-0"}, "status": {"phase": "Running"}}]
+        self.finished = []
         app = rv.mv.App("StatefulSet", "loki", 1, "loki")
-        fakes = {"kjson": self.kjson, "kubectl": self.kubectl, "users": lambda *_: [{"pod": 1}] if self.running else [],
-                 "owner_app": lambda *_: app, "tree": lambda *_: (3, 1000), "ssh": lambda *_: "",
+        fakes = {"kjson": self.kjson, "kubectl": self.kubectl, "users": lambda *_: (self.pods if self.running else []) + self.finished,
+                 "owner_app": lambda _, pod: self.apps.get(pod["metadata"]["name"], app), "tree": lambda *_: (3, 1000), "ssh": lambda *_: "",
                  "scale": self.scale, "pod_ready": lambda *_: True,
                  "set_auto_sync": lambda name, on: self.log.append(f"argo {name} {'on' if on else 'off'}")}
         for name, fake in fakes.items():
@@ -195,6 +198,26 @@ class FlowTest(unittest.TestCase):
         with self.assertRaisesRegex(rv.Step, "isn't in the cluster"):
             rv.undo("old", self.state, self.said.append)
         self.assertTrue(self.state.exists())
+
+    def test_a_shared_volume_stops_and_starts_every_app_once(self):
+        self.pods.append({"metadata": {"name": "viewer-0"}, "status": {"phase": "Running"}})
+        self.apps["viewer-0"] = rv.mv.App("Deployment", "viewer", 1, "loki")
+        self.stop()
+        self.assertEqual(self.log[:4], ["argo root off", "argo loki off", "scale loki 0", "scale viewer 0"])
+        self.log.clear()
+        rv.start("old", "new", self.state, self.said.append)
+        self.assertEqual([line for line in self.log if line.startswith("scale")], ["scale loki 1", "scale viewer 1"])
+
+    def test_a_finished_jobs_pod_is_ignored_and_a_running_one_refused(self):
+        job = {"metadata": {"name": "scan-1", "ownerReferences": [{"kind": "Job"}]}, "status": {"phase": "Succeeded"}}
+        self.finished = [job]
+        self.stop()
+        self.state.unlink()
+        self.log.clear()
+        self.running, job["status"]["phase"] = True, "Running"
+        with self.assertRaisesRegex(rv.Step, "Job is running"):
+            self.stop()
+        self.assertEqual(self.log, [])
 
     def test_stop_refuses_an_app_that_deletes_its_claims(self):
         self.when_scaled = "Delete"

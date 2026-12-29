@@ -32,7 +32,7 @@ spec:
     spec:
       # The files are on bricktop (amd64, tainted; the image is multi-arch).
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/desktop: "true"
       tolerations:
         - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       containers:

@@ -130,7 +130,7 @@ spec:
           # bricktop: heavy compute runs there (homelab-context CLAUDE.md);
           # Renovate clones every repo and resolves lockfiles.
           nodeSelector:
-            kubernetes.io/hostname: bricktop
+            chuck.io/desktop: "true"
           tolerations:
             - key: chuck.io/amd64
               operator: Equal
