@@ -63,7 +63,10 @@ spec:
             - matchExpressions:
               - key: kubernetes.io/hostname
                 operator: In
-                values: [brick2000, brick420, bricktop]
+                # Changing this list rolls all three brokers, so it already
+                # has the names brick420 (sprawl-worker-2) and bricktop
+                # (sprawl-worker-3) are getting (homelab#30).
+                values: [brick2000, brick420, bricktop, sprawl-worker-2, sprawl-worker-3]
       # One per host: a node on a new volume goes where none is.
       topologySpreadConstraints:
         - maxSkew: 1
