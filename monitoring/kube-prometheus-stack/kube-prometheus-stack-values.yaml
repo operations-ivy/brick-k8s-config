@@ -595,7 +595,7 @@ additionalPrometheusRulesMap:
             labels:
               severity: warning
             annotations:
-              summary: "The control-plane backup hasn't reached bricktop for {{ $value | humanizeDuration }}"
+              summary: "The control-plane backup hasn't reached sprawl-worker-3 for {{ $value | humanizeDuration }}"
           - alert: BrickControlPlaneBackupMissing
             expr: absent(brick_cp_backup_last_success_timestamp_seconds)
             for: 1h
@@ -645,7 +645,7 @@ additionalPrometheusRulesMap:
             labels:
               severity: critical
             annotations:
-              summary: "The k3s API server (brickronomicon) can't be reached (node and plumbing alerts are held while this fires)"
+              summary: "The k3s API server (sprawl-control-1) can't be reached (node and plumbing alerts are held while this fires)"
           - alert: BrickJobFailed
             expr: >-
               (
@@ -675,16 +675,16 @@ additionalPrometheusRulesMap:
           - alert: BrickExtraNotMounted
             expr: >-
               (
-                absent(node_filesystem_size_bytes{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"})
-                or (count(node_filesystem_size_bytes{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"}) < 5)
-                or (max(node_filesystem_device_error{node=~"bricktop|sprawl-worker-3", mountpoint=~"/srv/ssd2|/srv/extra/.+"}) == 1)
+                absent(node_filesystem_size_bytes{node="sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"})
+                or (count(node_filesystem_size_bytes{node="sprawl-worker-3", mountpoint=~"/srv/extra/(games|movies|music|music_files|wd)"}) < 5)
+                or (max(node_filesystem_device_error{node="sprawl-worker-3", mountpoint=~"/srv/ssd2|/srv/extra/.+"}) == 1)
               )
-              and on () (max(up{job="node-exporter", node=~"bricktop|sprawl-worker-3"}) == 1)
+              and on () (max(up{job="node-exporter", node="sprawl-worker-3"}) == 1)
             for: 3m
             labels:
               severity: warning
             annotations:
-              summary: "bricktop's /srv/extra isn't all mounted (or ssd2 is failing): its pods wait for it"
+              summary: "sprawl-worker-3's /srv/extra isn't all mounted (or ssd2 is failing): its pods wait for it"
           - alert: BrickNodeInMaintenance
             expr: max by (node) (brick_maintenance_until_seconds) > time()
             labels:
@@ -802,14 +802,14 @@ additionalPrometheusRulesMap:
             labels:
               severity: critical
             annotations:
-              summary: "bricktop's AIO pump (the board's fan5 header) reads {{ $value }} rpm: the CPU has no cooling"
+              summary: "sprawl-worker-3's AIO pump (the board's fan5 header) reads {{ $value }} rpm: the CPU has no cooling"
           - alert: BricktopHubFanStalled
             expr: max by (fan) (bricktop_hub_fan_stalled) == 1
             for: 2m
             labels:
               severity: warning
             annotations:
-              summary: "bricktop's hub fan {{ $labels.fan }} has a duty but reads 0 rpm (bricktop-hub has put the fans at 100%)"
+              summary: "sprawl-worker-3's hub fan {{ $labels.fan }} has a duty but reads 0 rpm (bricktop-hub has put the fans at 100%)"
           - alert: BricktopHubStale
             expr: time() - max(bricktop_hub_last_update_timestamp_seconds) > 300
             for: 5m

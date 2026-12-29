@@ -29,14 +29,14 @@ hosts:
     kind: router
     segment: lan
     addresses: [192.168.1.1]
-    role: DHCP and DNS for the LAN; a host-table entry per app name (no wildcards). A static route sends 10.77.0.0/24 via bricktop.
+    role: DHCP and DNS for the LAN; a host-table entry per app name (no wildcards). A static route sends 10.77.0.0/24 via sprawl-worker-3.
     links:
       - {to: internet, medium: uplink}
   - id: switch
     label: GS308
     kind: switch
     segment: wired
-    role: The wired segment, node to node. No router on it; bricktop routes it out.
+    role: The wired segment, node to node. No router on it; sprawl-worker-3 routes it out.
   - id: frontdoor
     label: front door .221
     kind: vip
@@ -44,7 +44,7 @@ hosts:
     addresses: [192.168.1.221]
     role: kube-vip address of front-door/caddy, every *.brick.nozdormu.cloud name. Held by one worker at a time.
     links:
-      - {to: bricktop, medium: vip, note: kube-vip on bricktop's wlo1 only}
+      - {to: sprawl-worker-3, medium: vip, note: kube-vip on sprawl-worker-3's wlo1 only}
   - id: samba
     label: samba .225
     kind: vip
@@ -52,11 +52,11 @@ hosts:
     addresses: [192.168.1.225]
     role: kube-vip address of media/media-samba (movies and games over SMB).
     links:
-      - {to: bricktop, medium: vip, note: kube-vip on bricktop's wlo1 only}
+      - {to: sprawl-worker-3, medium: vip, note: kube-vip on sprawl-worker-3's wlo1 only}
 
   # The cluster: live state from the feed, by node name.
-  - id: brickronomicon
-    label: brickronomicon
+  - id: sprawl-control-1
+    label: sprawl-control-1
     kind: node
     segment: wired
     addresses: [10.77.0.20, 192.168.1.235]
@@ -95,8 +95,8 @@ hosts:
     links:
       - {to: switch, medium: wired}
       - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
-  - id: bricktop
-    label: bricktop
+  - id: sprawl-worker-3
+    label: sprawl-worker-3
     kind: node
     segment: wired
     addresses: [10.77.0.23, 192.168.1.165]
@@ -198,7 +198,7 @@ hosts:
     label: laptop
     kind: client
     segment: lan
-    role: "Where the work happens: kubectl at 10.77.0.20 through bricktop, the repos."
+    role: "Where the work happens: kubectl at 10.77.0.20 through sprawl-worker-3, the repos."
     links:
       - {to: router, medium: wifi}
   - id: phones
@@ -303,7 +303,7 @@ flows:
       - {from: "presto", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "the room sensor :8767"}
       - {from: "lidlesseye", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "node-exporter"}
       - {from: "brick69", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "vmagent remote_write through prometheus.brick (node-exporter, backlog)", src: "wigle-sync pi/metrics"}
-      - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "textfile collector (control-plane backup times)"}
+      - {from: "sprawl-control-1", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "textfile collector (control-plane backup times)"}
       - {from: "wigle/wigle-sync", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
       - {from: "games/brick-games-scan", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
       - {from: "front-door/timeline-feed", to: "monitoring/pushgateway-prometheus-pushgateway", data: "run results"}
@@ -363,9 +363,9 @@ flows:
       - {from: "wigle/wigle-console", to: "phones", data: "wigle.brick and radar.brick"}
   - id: overwatch
     name: Overwatch
-    summary: Bluetooth scanners on bricktop and sprawl-worker-1, the Wi-Fi monitors and the router's UPnP table feed the web page and the bus; the bus raises heads-ups on Kafka.
+    summary: Bluetooth scanners on sprawl-worker-3 and sprawl-worker-1, the Wi-Fi monitors and the router's UPnP table feed the web page and the bus; the bus raises heads-ups on Kafka.
     hops:
-      - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-web", data: "BLE tracker and gadget sightings (bricktop, sprawl-worker-1)"}
+      - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-web", data: "BLE tracker and gadget sightings (sprawl-worker-3, sprawl-worker-1)"}
       - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-bus", data: "BLE sightings"}
       - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-web", data: "Wi-Fi monitor-mode state"}
       - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-bus", data: "Wi-Fi state"}
@@ -420,17 +420,17 @@ flows:
       - {from: "openmeteo", to: "presto", data: "the forecast"}
   - id: media
     name: Media
-    summary: /extra on brick2000 is the media store. A 480p converter, the Samba shares, a nightly replica on bricktop and brick9000's copies all read from it.
+    summary: /extra on brick2000 is the media store. A 480p converter, the Samba shares, a nightly replica on sprawl-worker-3 and brick9000's copies all read from it.
     hops:
       - {from: "disk:brick2000 /extra", to: "media/movies-480p", data: "new videos every 30 min"}
       - {from: "media/movies-480p", to: "disk:brick2000 /extra/movies/480p", data: "480p copies"}
       - {from: "disk:brick2000 /extra", to: "media/movies-convert-server", data: "the backlog"}
       - {from: "media/movies-convert-server", to: "media/movies-convert-worker", data: "backlog videos to convert"}
-      - {from: "disk:bricktop /srv/ssd2/extra", to: "media/movies-convert-worker", data: "the originals, from the replica"}
+      - {from: "disk:sprawl-worker-3 /srv/ssd2/extra", to: "media/movies-convert-worker", data: "the originals, from the replica"}
       - {from: "media/movies-convert-worker", to: "disk:brick2000 /extra/movies/480p", data: "480p copies, sent back through the server"}
       - {from: "disk:brick2000 /extra", to: "media/extra-rsync", data: "everything"}
       - {from: "media/extra-rsync", to: "media/extra-replica", data: "rsync nightly 02:15, 2 MB/s, no delete"}
-      - {from: "media/extra-replica", to: "disk:bricktop /srv/ssd2/extra", data: "the replica"}
+      - {from: "media/extra-replica", to: "disk:sprawl-worker-3 /srv/ssd2/extra", data: "the replica"}
       - {from: "disk:brick2000 /extra", to: "media/media-samba", data: "movies and games, read-only"}
       - {from: "media/media-samba", to: "laptop", data: "SMB at .225"}
       - {from: "media/media-samba", to: "handhelds", data: "SMB at .225"}
@@ -438,12 +438,12 @@ flows:
       - {from: "disk:brick2000 /extra", to: "brick9000", data: "ROMs and BIOS, rsync over SSH daily (brick-roms.timer)"}
   - id: cameras
     name: Cameras
-    summary: lidlesseye's stream feeds a snapshot every five minutes onto /extra and the watch that names what moves on bricktop's GPU.
+    summary: lidlesseye's stream feeds a snapshot every five minutes onto /extra and the watch that names what moves on sprawl-worker-3's GPU.
     hops:
       - {from: "lidlesseye", to: "cameras/lidlesseye-snapshots", data: "an RTSP frame every 5 min"}
       - {from: "cameras/lidlesseye-snapshots", to: "disk:brick2000 /extra/cameras/lidlesseye", data: "snapshots"}
       - {from: "lidlesseye", to: "lidlesseye-watch/lidlesseye-watch", data: "the RTSP stream, around the clock"}
-      - {from: "lidlesseye-watch/lidlesseye-watch", to: "disk:bricktop /srv/ssd2", data: "frames (they stay on bricktop)"}
+      - {from: "lidlesseye-watch/lidlesseye-watch", to: "disk:sprawl-worker-3 /srv/ssd2", data: "frames (they stay on sprawl-worker-3)"}
       - {from: "lidlesseye-watch/lidlesseye-watch", to: "phones", data: "lidlesseye.brick (the watch console)"}
       - {from: "lidlesseye", to: "phones", data: "lidlesseye.brick/cam: MediaMTX's HLS, through Caddy"}
   - id: games
@@ -462,11 +462,11 @@ flows:
       - {from: "games/brick-games-saves", to: "disk:brick2000 /extra/brick-games", data: "save versions and history"}
   - id: delivery
     name: Delivery
-    summary: Jenkins polls GitHub and builds images to Docker Hub on bricktop; Argo CD deploys from git; Renovate opens update PRs, and GitHub Actions runs the tests.
+    summary: Jenkins polls GitHub and builds images to Docker Hub on sprawl-worker-3; Argo CD deploys from git; Renovate opens update PRs, and GitHub Actions runs the tests.
     hops:
       - {from: "github", to: "jenkins/jenkins", data: "branch polling every 2 min (no webhooks)", note: "Jenkins reports commit statuses back"}
-      - {from: "jenkins/jenkins", to: "thing:BuildKit (bricktop)", data: "a build per commit"}
-      - {from: "thing:BuildKit (bricktop)", to: "dockerhub", data: "whitepatrick/* multi-arch images"}
+      - {from: "jenkins/jenkins", to: "thing:BuildKit (sprawl-worker-3)", data: "a build per commit"}
+      - {from: "thing:BuildKit (sprawl-worker-3)", to: "dockerhub", data: "whitepatrick/* multi-arch images"}
       - {from: "dockerhub", to: "thing:every node", data: "image pulls"}
       - {from: "github", to: "argocd/argocd-repo-server", data: "manifests and values from main, every 3 min"}
       - {from: "helm-repos", to: "argocd/argocd-repo-server", data: "charts"}
@@ -494,8 +494,8 @@ flows:
       - {from: "front-door/caddy", to: "lidlesseye", data: "/cam (192.168.1.232:8888)"}
   - id: backups
     name: Backups
-    summary: Each night brickronomicon backs up the control plane, encrypted, keeps 7 at home and pushes a copy to bricktop (30 kept). No volume's data is backed up.
+    summary: Each night sprawl-control-1 backs up the control plane, encrypted, keeps 7 at home and pushes a copy to sprawl-worker-3 (30 kept). No volume's data is backed up.
     hops:
-      - {from: "brickronomicon", to: "disk:brickronomicon /var/backups/brick-cp", data: "k3s datastore, TLS, sealed-secrets keys, host config (age, 03:40, keep 7)"}
-      - {from: "brickronomicon", to: "disk:bricktop /srv/ssd1/backups", data: "the archive over rsync, a write-only key, keep 30"}
-      - {from: "brickronomicon", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "backup times (BrickControlPlaneBackup* alerts)"}
+      - {from: "sprawl-control-1", to: "disk:sprawl-control-1 /var/backups/brick-cp", data: "k3s datastore, TLS, sealed-secrets keys, host config (age, 03:40, keep 7)"}
+      - {from: "sprawl-control-1", to: "disk:sprawl-worker-3 /srv/ssd1/backups", data: "the archive over rsync, a write-only key, keep 30"}
+      - {from: "sprawl-control-1", to: "monitoring/prometheus-kube-prometheus-stack-prometheus", data: "backup times (BrickControlPlaneBackup* alerts)"}

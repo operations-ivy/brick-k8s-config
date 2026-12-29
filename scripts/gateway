@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Make a host the wired segment's way out: NAT from the switch out its Wi-Fi, idempotently.
 
-    scripts/gateway bricktop             # do it
-    scripts/gateway bricktop --dry-run   # only show what it would do
+    scripts/gateway sprawl-worker-3             # do it
+    scripts/gateway sprawl-worker-3 --dry-run   # only show what it would do
 
 The nodes share a switch (WIRED_SUBNET) with no router on it, so each one
 reached the LAN and the internet over its own Wi-Fi. The router can't be

@@ -28,7 +28,7 @@ A failure, Ctrl-C or a dropped terminal starts the apps again and resumes
 Argo CD. If part of that fails too, the plan is kept: `undo` tries again.
 
 start:
-1. preflight: the new node is Ready with the storage label, the old Node
+1. preflight: the new node is Ready with the labels the apps select, the old Node
    object is gone, and every folder on it matches the checksums from stop
 2. each claim and PV deleted and re-created under the new name, and bound
 3. the apps started, Ready on the new node
@@ -68,7 +68,6 @@ Say = Callable[[str], None]
 
 STATE = Path.home() / ".cache" / "rename-volumes"
 STRIMZI = "strimzi.io/cluster"
-STORAGE_LABEL = "chuck.io/storage-node"
 
 
 # Pure parts (tests/test_rename_volumes.py).
@@ -88,6 +87,11 @@ def deletes_claims(statefulset: dict) -> bool:
     """True if scaling it down deletes its claims, as Loki's chart once did."""
     policy = statefulset["spec"].get("persistentVolumeClaimRetentionPolicy") or {}
     return policy.get("whenScaled") == "Delete"
+
+
+def node_selector(app: dict) -> dict[str, str]:
+    """What a Deployment, StatefulSet or Prometheus asks of its node."""
+    return app["spec"].get("template", app)["spec"].get("nodeSelector") or {}
 
 
 def argo_order(apps: list[str | None]) -> list[str]:
@@ -330,9 +334,11 @@ def start(old: str, new: str, state: Path, say: Say) -> None:
     if new not in nodes or not any(condition["type"] == "Ready" and condition["status"] == "True"
                                    for condition in nodes[new]["status"]["conditions"]):
         raise Step(f"{new} isn't Ready")
-    if nodes[new]["metadata"]["labels"].get(STORAGE_LABEL) != "true":
-        raise Step(f"{new} lacks {STORAGE_LABEL}=true: its apps couldn't be placed")
     entries = plan["volumes"]
+    for namespace, app in apps_of(entries):
+        wants = node_selector(mv.kjson("-n", namespace, "get", app.kind.lower(), app.name))
+        if missing := mv.selector_fits(wants, nodes[new]["metadata"]["labels"]):
+            raise Step(f"{new} lacks {', '.join(missing)}, which {app.name} selects: label it first")
     current = {pv["metadata"]["name"]: pv for pv in mv.kjson("get", "pv")["items"]}
     due = [entry for entry in entries
            if (pv := current.get(entry["pv"]["metadata"]["name"])) is None or mv.pv_node(pv) != new

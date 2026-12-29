@@ -264,7 +264,7 @@ function buildTopology(el) {
   const nodes = [{ id: "seg:internet", kind: "cloud", label: "INTERNET", fy: H * tier.internet, fx: W / 2 }];
   for (const e of t.externals || []) nodes.push({ id: `ext:${e.id}`, kind: "external", label: e.label, ty: H * (tier.internet + 0.06) });
   for (const h of t.hosts || []) {
-    const ty = h.kind === "node" ? (h.id === "bricktop" ? H * tier.gateway : H * tier.node)
+    const ty = h.kind === "node" ? (h.id === "sprawl-worker-3" ? H * tier.gateway : H * tier.node)
       : h.kind === "switch" ? H * tier.wired : h.kind === "vip" ? H * tier.vip : h.kind === "router" ? H * 0.24 : H * tier.lan;
     nodes.push({ id: `host:${h.id}`, kind: h.kind, label: h.label || h.id, host: h, ty });
   }
