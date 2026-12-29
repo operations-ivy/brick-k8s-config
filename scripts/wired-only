@@ -31,7 +31,7 @@ skipped when done, so it's safe to re-run:
    unchanged
 6. wlan0's radio off (its phy's rfkill soft switch, detached: the SSH
    session over Wi-Fi drops). Never `nmcli radio wifi off`, which blocks
-   every Wi-Fi device, brick666's monitor dongle (overwatch) included; a
+   every Wi-Fi device, sprawl-worker-1's monitor dongle (overwatch) included; a
    node turned off that way gets NetworkManager's switch back on first
 7. check over the wired address: SSH answers, the default route is the
    cable, names resolve
