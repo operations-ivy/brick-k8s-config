@@ -14,7 +14,8 @@ parts are used here.
 
 stop:
 1. preflight: every bound local-path PV on the node, the apps that use it and
-   their Argo CD Applications; every PV on Retain; no Job running on one. Strimzi's claims are left out:
+   their Argo CD Applications; every PV on Retain; no Job running on one.
+   A CronJob on one is only named: don't start near its time. Strimzi's claims are left out:
    Kafka refills an empty broker from the others (kafka/kafka.yaml)
 2. the plan saved to --state: the manifests and each app's replicas
 3. Argo CD paused, `root` first (it would put the others' policies back)
@@ -127,6 +128,13 @@ def running(pods: list[dict]) -> list[dict]:
     return [pod for pod in pods if pod["status"].get("phase") not in ("Succeeded", "Failed")]
 
 
+def cronjobs_on(claim: str, cronjobs: list[dict]) -> list[str]:
+    """The CronJobs that would mount claim, with their schedules."""
+    return [f"{job['metadata']['name']} ({job['spec']['schedule']})" for job in cronjobs
+            if any(volume.get("persistentVolumeClaim", {}).get("claimName") == claim
+                   for volume in job["spec"]["jobTemplate"]["spec"]["template"]["spec"].get("volumes", []))]
+
+
 def of_a_job(pod: dict) -> bool:
     return any(owner["kind"] == "Job" for owner in pod["metadata"].get("ownerReferences", []))
 
@@ -189,7 +197,9 @@ def survey(node: str, say: Say) -> list[dict]:
         files, size = mv.tree(node, mv.pv_path(pv))
         names = ", ".join(f"{app.kind} {app.name} x{app.replicas} (Argo CD {app.argo})" for app in apps)
         say(f"  {name}: {names}, {files} files, {size / 1e6:.1f} MB")
-        entries.append({"pv": pv, "pvc": pvc, "apps": [vars(app) for app in apps], "bytes": size})
+        entries.append({"pv": pv, "pvc": pvc, "apps": [vars(app) for app in apps], "bytes": size, "pods": len(pods)})
+        if cronjobs := cronjobs_on(claim["name"], mv.kjson("-n", claim["namespace"], "get", "cronjobs")["items"]):
+            say(f"    mind its CronJobs, which this doesn't stop: {', '.join(cronjobs)}")
     if not entries:
         raise Step(f"no volumes to keep on {node}")
     return entries
@@ -342,9 +352,8 @@ def start(old: str, new: str, state: Path, say: Say) -> None:
         mv.scale(namespace, app, app.replicas)
     for entry in entries:
         claim = entry["pvc"]["metadata"]
-        wanted = sum(app["replicas"] for app in entry["apps"])
 
-        def ready(claim=claim, wanted=wanted) -> bool:
+        def ready(claim=claim, wanted=entry["pods"]) -> bool:
             pods = [pod for pod in running(mv.users(claim["namespace"], claim["name"])) if not of_a_job(pod)]
             return len(pods) >= wanted and all(mv.pod_ready(pod, new) for pod in pods)
         mv.wait(f"{label(entry)}'s apps to be Ready on {new}", ready)

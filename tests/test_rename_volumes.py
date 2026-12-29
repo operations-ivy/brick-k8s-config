@@ -56,6 +56,13 @@ class PureTest(unittest.TestCase):
         self.assertEqual(rv.copies_for(1_000_000, targets, 500), targets)
         self.assertEqual(rv.copies_for(3_451_800_000, targets, 500), targets[:1])
 
+    def test_a_cronjob_on_the_volume_is_named(self):
+        def job(name, claim_name):
+            volumes = [{"persistentVolumeClaim": {"claimName": claim_name}}]
+            return {"metadata": {"name": name}, "spec": {"schedule": "30 3 * * *", "jobTemplate": {
+                "spec": {"template": {"spec": {"volumes": volumes}}}}}}
+        self.assertEqual(rv.cronjobs_on("games", [job("scan", "games"), job("other", "photos")]), ["scan (30 3 * * *)"])
+
     def test_a_copy_needs_a_host_and_a_real_folder(self):
         self.assertEqual(rv.split_target("old:/srv/copy"), ("old", "/srv/copy"))
         for bad in ("/srv/copy", "old:", "old:copy", "old:/"):
@@ -107,6 +114,8 @@ class FlowTest(unittest.TestCase):
     def kjson(self, *args):
         if "pvc" in args:
             return self.claims[args[-1]]
+        if "cronjobs" in args:
+            return {"items": []}
         if "statefulset" in args:
             return {"spec": {"persistentVolumeClaimRetentionPolicy": {"whenScaled": self.when_scaled}}}
         return {"items": self.nodes if "nodes" in args else self.pvs}
