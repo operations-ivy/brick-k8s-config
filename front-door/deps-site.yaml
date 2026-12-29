@@ -1153,8 +1153,8 @@ data:
         links:
           - {to: switch, medium: wired}
           - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
-      - id: brick666
-        label: brick666
+      - id: sprawl-worker-1
+        label: sprawl-worker-1
         kind: node
         segment: wired
         addresses: [10.77.0.22, 192.168.1.171]
@@ -1431,9 +1431,9 @@ data:
           - {from: "wigle/wigle-console", to: "phones", data: "wigle.brick and radar.brick"}
       - id: overwatch
         name: Overwatch
-        summary: Bluetooth scanners on bricktop and brick666, the Wi-Fi monitors and the router's UPnP table feed the web page and the bus; the bus raises heads-ups on Kafka.
+        summary: Bluetooth scanners on bricktop and sprawl-worker-1, the Wi-Fi monitors and the router's UPnP table feed the web page and the bus; the bus raises heads-ups on Kafka.
         hops:
-          - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-web", data: "BLE tracker and gadget sightings (bricktop, brick666)"}
+          - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-web", data: "BLE tracker and gadget sightings (bricktop, sprawl-worker-1)"}
           - {from: "overwatch/overwatch-scanner", to: "overwatch/overwatch-bus", data: "BLE sightings"}
           - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-web", data: "Wi-Fi monitor-mode state"}
           - {from: "overwatch/overwatch-wifi", to: "overwatch/overwatch-bus", data: "Wi-Fi state"}
