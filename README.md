@@ -2,7 +2,7 @@
 
 Cluster-level infrastructure for the k3s cluster: Raspberry Pi 5s and an
 amd64 desktop (`brickronomicon` the control plane since 2026-12-06, before it
-`brick420`; `brick420`, `brick2000`, `brick666` and `bricktop` workers). Anything specific to the
+`brick420`; `brick420`, `brick2000`, `sprawl-worker-1` and `bricktop` workers). Anything specific to the
 `chucks-wisdom` app itself (Postgres, reader, importer) lives in that repo,
 not here — this repo covers the cluster and would stay useful even if a
 different app replaced chuck.
@@ -63,7 +63,7 @@ without a local-path volume (and coredns and traefik only with `--all`), and
 uncordons them even if it fails or is interrupted. It prints pods and memory
 per node before and after.
 
-A Pi 5 whose case fan the firmware doesn't detect (brick666's) is listed in
+A Pi 5 whose case fan the firmware doesn't detect (sprawl-worker-1's) is listed in
 `CASE_FANS` in `scripts/join-worker`, which puts its fan dtparams in
 `/boot/firmware/config.txt` (`dtparam=cooling_fan=on` and a quieter,
 always-on first level). Without them the fan never runs. By hand, append
@@ -167,7 +167,7 @@ don't move to a new node on their own; to spread stateless ones onto it,
 cordon the other nodes, `kubectl rollout restart` the chosen deployments, and
 uncordon. Leave the pods with local-path volumes where they are.
 
-`brick666` (the former wardriving Pi 5, SD card) joined this way on
+`sprawl-worker-1` (`brick666` until 2026-12-28; the former wardriving Pi 5, SD card) joined this way on
 2026-10-08. Some of the old k3s add-ons (CoreDNS, local-path-provisioner,
 Traefik) tolerate the control-plane taint, so cordon `brickronomicon` too when
 moving them, or they land there.
@@ -293,7 +293,7 @@ NotReady: Wi-Fi doesn't carry k3s any more.
 | --- | --- |
 | brickronomicon (control plane; brick420 until 2026-12-06) | 10.77.0.20 |
 | brick2000 | 10.77.0.21 |
-| brick666 | 10.77.0.22 |
+| sprawl-worker-1 | 10.77.0.22 |
 | bricktop | 10.77.0.23 (`eno2`) |
 | brick420 | 10.77.0.24 |
 | brick9000 (not in the cluster) | 10.77.0.30 |
@@ -765,7 +765,7 @@ Pis:
 - **journald**, every node: `/etc/systemd/journald.conf.d/retention.conf`
   sets `MaxRetentionSec=4day` plus a hard `SystemMaxUse` size cap as a
   belt-and-suspenders limit (`300M` on `brick420` — only 20G free on its SD
-  card; `2G` on `brick2000`, which has far more headroom; `1G` on `brick666`,
+  card; `2G` on `brick2000`, which has far more headroom; `1G` on `sprawl-worker-1`,
   an SD card with plenty free). Raspberry Pi OS
   on Trixie ships `40-rpi-volatile-storage.conf` (`Storage=volatile`), so
   without `Storage=persistent` the journal is lost on every reboot and these
@@ -780,7 +780,7 @@ Pis:
   [Journal]
   Storage=persistent
   MaxRetentionSec=4day
-  SystemMaxUse=<300M on brick420, 2G on brick2000, 1G on brick666>
+  SystemMaxUse=<300M on brick420, 2G on brick2000, 1G on sprawl-worker-1>
   EOF
   sudo systemctl restart systemd-journald"
   ```
