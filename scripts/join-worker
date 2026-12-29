@@ -103,7 +103,7 @@ INOTIFY_TEXT = ("# brick-k8s-config scripts/join-worker: room for every pod's fi
 # USB Wi-Fi dongles known to do monitor mode on 2.4 and 5 GHz with in-kernel
 # drivers (vendor, product). nfd/node-feature-rules.yaml lists the same ones.
 MONITOR_RADIOS = (
-    ("0bda", "b812"),  # Realtek RTL8822BU (rtw88_8822bu), 2x2, the one in brick666
+    ("0bda", "b812"),  # Realtek RTL8822BU (rtw88_8822bu), 2x2, the one in sprawl-worker-1
     ("0bda", "c811"),  # Realtek RTL8821CU (rtw88_8821cu)
 )
 # Their drivers, reloaded after the firmware goes in.
@@ -129,16 +129,14 @@ def radio_rules() -> dict[str, str]:
 
 
 # Hosts whose case fan sits on the Pi 5 FAN header but isn't detected by the
-# firmware, so cooling_fan stays disabled and the fan never runs (brick666
-# idled near 80 °C, 2026-10-15). brick666's has no tach wire, so it always
+# firmware, so cooling_fan stays disabled and the fan never runs (sprawl-worker-1,
+# then brick666, idled near 80 °C, 2026-10-15). Its fan has no tach wire, so it always
 # reads 0 RPM; BrickNodeHot catches it dying. Its curve starts at 35 °C, so the
 # fan never stops, at a quiet PWM 100 (the default first level is 75 from
 # 50 °C); the higher levels stay the defaults.
-QUIET_CASE_FAN = ("dtparam=cooling_fan=on", "dtparam=fan_temp0=35000",
-                  "dtparam=fan_temp0_hyst=5000", "dtparam=fan_temp0_speed=100")
 CASE_FANS = {
-    "brick666": QUIET_CASE_FAN,  # until it's renamed sprawl-worker-1
-    "sprawl-worker-1": QUIET_CASE_FAN,
+    "sprawl-worker-1": ("dtparam=cooling_fan=on", "dtparam=fan_temp0=35000",
+                        "dtparam=fan_temp0_hyst=5000", "dtparam=fan_temp0_speed=100"),
 }
 FIRMWARE_CONFIG = "/boot/firmware/config.txt"
 
