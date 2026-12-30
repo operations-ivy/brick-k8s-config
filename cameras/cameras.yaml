@@ -69,7 +69,7 @@ data:
     part="$dir/.$(date +%H%M).part.jpg"
 
     # 60 s: the stream answers in a second or two and a keyframe comes every 2 s.
-    if ! timeout 60 ffmpeg -nostdin -loglevel error -rtsp_transport tcp -i "$STREAM" \
+    if ! timeout 60 ffmpeg -nostdin -loglevel warning -rtsp_transport tcp -i "$STREAM" \
             -frames:v 1 -update 1 -q:v 3 -y "$part"; then
         rm -f "$part"
         echo "snapshot skipped: $STREAM didn't answer (the camera is off or away)"
