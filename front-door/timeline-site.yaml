@@ -962,6 +962,74 @@ data:
         text: >-
           brickronomicon takes over the control plane while brick420 is re-cased;
           the agents never notice.
+      - date: 2026-12-09
+        group: Cluster
+        id: root-alerts
+        after: wired
+        headline: Alerts name the cause
+        text: >-
+          A stability review finds that most alerts are echoes of a few causes.
+          Now one alert names the cause within three minutes and holds back the
+          ones that follow from it.
+      - date: 2026-12-10
+        group: Cluster
+        id: extra-moved
+        after: bricktop
+        headline: The media leaves its USB drive
+        text: >-
+          Games, films, music and backups move from a USB drive on a Pi to the
+          disks in bricktop, with a second copy made every night.
+      - date: 2026-12-10
+        group: Delivery
+        after: argo
+        headline: Updates arrive as pull requests
+        text: >-
+          Renovate reads every repo once a week and opens a pull request for each
+          update. The tests run on it, and a merge deploys it.
+      - date: 2026-12-10
+        group: Cluster
+        after: root-alerts
+        headline: "deps.brick: what depends on what"
+        text: >-
+          deps.brick.nozdormu.cloud draws the homelab's dependencies from the
+          cluster itself, redrawn every ten minutes.
+      - date: 2026-12-12
+        group: Displays
+        after: root-alerts
+        headline: An ocean across three cases
+        text: >-
+          One wave rolls across the small screens on three Pi cases. It's a calm
+          swell when nothing is firing, a curling wave for a warning and a tsunami
+          for something critical.
+      - date: 2026-12-18
+        group: Apps
+        headline: torgo, a pocket assistant
+        text: >-
+          A Pi Zero with a small screen, a microphone and a speaker: hold the
+          button, ask, and it answers out loud, through a gateway on the cluster.
+      - date: 2026-12-20
+        group: Apps
+        after: games-catalog
+        headline: Playlists for the handhelds
+        text: >-
+          Pick games in the catalog, by system or as a mix, and a handheld's
+          library follows the playlist.
+      - date: 2026-12-20
+        group: Apps
+        after: chucks
+        headline: chucks-wisdom retires
+        text: >-
+          The joke importer that needed the first cluster is switched off. Its
+          repo stays, and so does its place in this story.
+      - date: 2026-12-28
+        group: Cluster
+        after: bricktop
+        headline: The Sprawl
+        text: >-
+          Most of the machines get new names: sprawl-control-1 and three
+          sprawl-workers in the cluster, ono-sendai-1 for the arcade cabinet and
+          straylight-1 for the wall panel. Every volume that moved was compared by
+          checksum first.
   art-apps.svg: |
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img"><title>The apps</title><defs><filter id="g" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#0e1630" stroke-width="1"/></pattern></defs><rect width="480" height="320" rx="10" fill="#04050a"/><rect width="480" height="320" rx="10" fill="url(#grid)"/>
     <g filter="url(#g)"><rect x="40" y="50" width="190" height="120" rx="8" fill="#0a0e19" stroke="#ff2bd6" stroke-width="2"/><rect x="250" y="50" width="190" height="120" rx="8" fill="#0a0e19" stroke="#00eaff" stroke-width="2"/><rect x="145" y="185" width="190" height="105" rx="8" fill="#0a0e19" stroke="#39ff6a" stroke-width="2"/></g>
@@ -1492,7 +1560,7 @@ data:
 
     Run hourly by the CronJob timeline-feed (front-door/timeline.yaml) on a stock
     Python image: standard library only. Anonymous GitHub API calls (60 an hour;
-    this makes about a dozen). If any repo can't be read, nothing is written: the
+    this makes about twenty). If any repo can't be read, nothing is written: the
     page keeps the last good feed. Pushes its health to the Pushgateway.
 
         python3 feed.py            # in the cluster: fetch, write the ConfigMap, push metrics
@@ -1517,7 +1585,8 @@ data:
     OWNER = "operations-ivy"
     # The public repos only: the private ones aren't readable without a token.
     REPOS = ["brick-k8s-config", "brick-cicd-config", "wigle-sync", "brick-observe", "chucks-wisdom",
-             "overwatch", "home-assistant", "rpi_lcars", "presto"]
+             "overwatch", "home-assistant", "rpi_lcars", "presto", "brick-panel", "brick-games",
+             "ha-shopping", "lidlesseye-watch", "torgo"]
     GROUP = "Pull requests"
     API = "https://api.github.com"
     PER_PAGE = 100

@@ -632,3 +632,71 @@ events:
     text: >-
       brickronomicon takes over the control plane while brick420 is re-cased;
       the agents never notice.
+  - date: 2026-12-09
+    group: Cluster
+    id: root-alerts
+    after: wired
+    headline: Alerts name the cause
+    text: >-
+      A stability review finds that most alerts are echoes of a few causes.
+      Now one alert names the cause within three minutes and holds back the
+      ones that follow from it.
+  - date: 2026-12-10
+    group: Cluster
+    id: extra-moved
+    after: bricktop
+    headline: The media leaves its USB drive
+    text: >-
+      Games, films, music and backups move from a USB drive on a Pi to the
+      disks in bricktop, with a second copy made every night.
+  - date: 2026-12-10
+    group: Delivery
+    after: argo
+    headline: Updates arrive as pull requests
+    text: >-
+      Renovate reads every repo once a week and opens a pull request for each
+      update. The tests run on it, and a merge deploys it.
+  - date: 2026-12-10
+    group: Cluster
+    after: root-alerts
+    headline: "deps.brick: what depends on what"
+    text: >-
+      deps.brick.nozdormu.cloud draws the homelab's dependencies from the
+      cluster itself, redrawn every ten minutes.
+  - date: 2026-12-12
+    group: Displays
+    after: root-alerts
+    headline: An ocean across three cases
+    text: >-
+      One wave rolls across the small screens on three Pi cases. It's a calm
+      swell when nothing is firing, a curling wave for a warning and a tsunami
+      for something critical.
+  - date: 2026-12-18
+    group: Apps
+    headline: torgo, a pocket assistant
+    text: >-
+      A Pi Zero with a small screen, a microphone and a speaker: hold the
+      button, ask, and it answers out loud, through a gateway on the cluster.
+  - date: 2026-12-20
+    group: Apps
+    after: games-catalog
+    headline: Playlists for the handhelds
+    text: >-
+      Pick games in the catalog, by system or as a mix, and a handheld's
+      library follows the playlist.
+  - date: 2026-12-20
+    group: Apps
+    after: chucks
+    headline: chucks-wisdom retires
+    text: >-
+      The joke importer that needed the first cluster is switched off. Its
+      repo stays, and so does its place in this story.
+  - date: 2026-12-28
+    group: Cluster
+    after: bricktop
+    headline: The Sprawl
+    text: >-
+      Most of the machines get new names: sprawl-control-1 and three
+      sprawl-workers in the cluster, ono-sendai-1 for the arcade cabinet and
+      straylight-1 for the wall panel. Every volume that moved was compared by
+      checksum first.
