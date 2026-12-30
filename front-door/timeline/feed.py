@@ -131,6 +131,7 @@ def kube(method: str, path: str, body: dict | None = None) -> int:
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30, context=ctx) as reply:
+            reply.read()  # the API server logs errors if we hang up mid-reply
             return reply.status
     except urllib.error.HTTPError as e:
         return e.code

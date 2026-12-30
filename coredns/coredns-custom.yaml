@@ -1,0 +1,14 @@
+# k3s' Corefile imports /etc/coredns/custom/*.override and *.server from this
+# optional ConfigMap, and CoreDNS warns twice every 30 s while nothing matches.
+# These hold only a comment, so the globs match and nothing changes. Real
+# additions go here too: *.override inside the .:53 block, *.server beside it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  empty.override: |
+    # Nothing added.
+  empty.server: |
+    # Nothing added.
