@@ -474,7 +474,7 @@ retired.)
   For `scripts/validate`: `helm repo add nvdp https://nvidia.github.io/k8s-device-plugin`.
 
 - `strimzi/` and `kafka/` — Kafka on the cluster, through the
-  [Strimzi](https://strimzi.io) operator (1.3.0, Kafka 4.3.1), both Argo CD
+  [Strimzi](https://strimzi.io) operator (1.3.1, Kafka 4.3.1), both Argo CD
   apps. `strimzi/`: the operator's values; it runs in `strimzi` and watches
   only `brick-kafka`, and its chart brings the Kafka CRDs (`apps/strimzi.yaml`,
   server-side apply: they're too big for client-side). `kafka/kafka.yaml`: the
@@ -500,7 +500,7 @@ retired.)
 
   ```bash
   kubectl apply -f strimzi/strimzi-namespace.yaml -f kafka/kafka-namespace.yaml
-  helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator --version 1.3.0 \
+  helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator --version 1.3.1 \
     --namespace strimzi -f strimzi/strimzi-values.yaml
   kubectl apply -f kafka/kafka.yaml -f kafka/topic-*.yaml -f kafka/user-*.yaml
   ```
