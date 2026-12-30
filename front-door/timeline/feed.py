@@ -6,7 +6,7 @@ other half (timeline-history.yaml).
 
 Run hourly by the CronJob timeline-feed (front-door/timeline.yaml) on a stock
 Python image: standard library only. Anonymous GitHub API calls (60 an hour;
-this makes about a dozen). If any repo can't be read, nothing is written: the
+this makes about twenty). If any repo can't be read, nothing is written: the
 page keeps the last good feed. Pushes its health to the Pushgateway.
 
     python3 feed.py            # in the cluster: fetch, write the ConfigMap, push metrics
@@ -31,7 +31,8 @@ from typing import Any
 OWNER = "operations-ivy"
 # The public repos only: the private ones aren't readable without a token.
 REPOS = ["brick-k8s-config", "brick-cicd-config", "wigle-sync", "brick-observe", "chucks-wisdom",
-         "overwatch", "home-assistant", "rpi_lcars", "presto"]
+         "overwatch", "home-assistant", "rpi_lcars", "presto", "brick-panel", "brick-games",
+         "ha-shopping", "lidlesseye-watch", "torgo"]
 GROUP = "Pull requests"
 API = "https://api.github.com"
 PER_PAGE = 100
@@ -131,6 +132,7 @@ def kube(method: str, path: str, body: dict | None = None) -> int:
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30, context=ctx) as reply:
+            reply.read()  # the API server logs errors if we hang up mid-reply
             return reply.status
     except urllib.error.HTTPError as e:
         return e.code

@@ -2365,7 +2365,8 @@ data:
             req = urllib.request.Request(f"{KUBE}{path}", method=method, data=json.dumps(body).encode(),
                                          headers={**auth, "Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=30, context=ctx):
+                with urllib.request.urlopen(req, timeout=30, context=ctx) as reply:
+                    reply.read()  # the API server logs errors if we hang up mid-reply
                     return
             except urllib.error.HTTPError as e:
                 if not (method == "PUT" and e.code == 404):
