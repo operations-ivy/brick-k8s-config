@@ -44,7 +44,7 @@ data:
 
     audio_track() {  # audio_track <input>: "0:<index>" of an English audio track, or nothing
         local index
-        index=$(ffprobe -v error -select_streams a -show_entries stream=index:stream_tags=language \
+        index=$(ffprobe -v warning -select_streams a -show_entries stream=index:stream_tags=language \
             -of csv=p=0 "$1" | awk -F, 'tolower($2) == "eng" || tolower($2) == "en" { print $1; exit }')
         [ -n "$index" ] && echo "0:$index"
     }
@@ -53,7 +53,7 @@ data:
         local in=$1 out=$2 audio
         shift 2
         audio=$(audio_track "$in")
-        nice -n 19 ffmpeg -nostdin -hide_banner -loglevel error -y -i "$in" \
+        nice -n 19 ffmpeg -nostdin -hide_banner -loglevel warning -y -i "$in" \
             -map 0:v:0 -map "${audio:-0:a:0?}" "$@" \
             -vf "scale='trunc(ih*dar/2)*2':ih,setsar=1,scale=-2:'min(480,ih)',setsar=1" \
             -c:v libx264 -preset "${PRESET:-medium}" -crf 22 -pix_fmt yuv420p -threads "$THREADS" \
