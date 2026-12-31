@@ -603,6 +603,41 @@ additionalPrometheusRulesMap:
               severity: warning
             annotations:
               summary: "No control-plane backup metrics: the backup isn't installed on the control plane, or its node-exporter is down"
+  # Teleport, the way into the hosts (brick-cicd-config teleport/): a systemd
+  # service on sprawl-worker-3 and an agent on each host. Its nightly backup
+  # writes the brick_teleport_* metrics.
+  brick-teleport:
+    groups:
+      - name: brick-teleport
+        rules:
+          - alert: BrickTeleportDown
+            expr: node_systemd_unit_state{name="teleport.service", state="active"} == 0
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Teleport isn't running on {{ $labels.node }}; way in: brick-cicd-config scripts/break-glass"
+          - alert: BrickTeleportCertificateExpiring
+            expr: brick_teleport_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "Teleport's certificate expires in {{ $value | humanizeDuration }}; teleport-cert.timer on sprawl-worker-3 isn't renewing it"
+          - alert: BrickTeleportBackupStale
+            expr: time() - brick_teleport_backup_last_success_timestamp_seconds > 36 * 3600 or time() - brick_teleport_backup_offsite_last_success_timestamp_seconds > 36 * 3600
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Teleport's last good backup, or its copy on sprawl-worker-2, is {{ $value | humanizeDuration }} old"
+          - alert: BrickTeleportBackupMissing
+            expr: absent(brick_teleport_backup_last_success_timestamp_seconds) or absent(brick_teleport_backup_offsite_last_success_timestamp_seconds)
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "No Teleport backup metrics: the backup isn't running on sprawl-worker-3, or its node-exporter is down"
   # Every PV reclaims with Retain (storage/local-path.yaml): a deleted claim
   # leaves its PV Released and its folder on the node, to be deleted by hand
   # once nothing needs it (README, "Storage").
