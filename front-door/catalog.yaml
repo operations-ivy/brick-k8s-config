@@ -436,6 +436,24 @@ data:
           <path d="M16 36v-8h8M224 36v-8h-8M16 90v8h8M224 90v8h-8"/>
         </g>
       </symbol>
+      <symbol id="m-teleport" viewBox="0 0 240 114">
+        <rect width="240" height="114" fill="#0c143d"/>
+        <rect width="46" height="114" fill="#111b4a"/>
+        <rect x="8" y="8" width="28" height="6" rx="1" fill="#9f85ff"/>
+        <g fill="#5a68a8"><rect x="8" y="26" width="26" height="4"/><rect x="8" y="37" width="20" height="4"/><rect x="8" y="48" width="24" height="4"/></g>
+        <rect x="54" y="8" width="44" height="7" rx="1" fill="#fff"/>
+        <rect x="54" y="21" width="178" height="10" rx="5" fill="#182356" stroke="#344179" stroke-width=".8"/><rect x="61" y="24.500" width="40" height="3" fill="#5a68a8"/>
+        <g fill="#182356">
+          <rect x="54" y="37" width="86" height="21" rx="3"/><rect x="146" y="37" width="86" height="21" rx="3"/>
+          <rect x="54" y="63" width="86" height="21" rx="3"/><rect x="146" y="63" width="86" height="21" rx="3"/>
+        </g>
+        <g fill="#00bfa6"><circle cx="63" cy="47.500" r="3"/><circle cx="155" cy="47.500" r="3"/><circle cx="63" cy="73.500" r="3"/><circle cx="155" cy="73.500" r="3"/></g>
+        <g fill="#c9d0f2"><rect x="71" y="45.500" width="28" height="4"/><rect x="163" y="45.500" width="22" height="4"/><rect x="71" y="71.500" width="20" height="4"/><rect x="163" y="71.500" width="28" height="4"/></g>
+        <g fill="#9f85ff"><rect x="110" y="43" width="24" height="9" rx="2"/><rect x="202" y="43" width="24" height="9" rx="2"/><rect x="110" y="69" width="24" height="9" rx="2"/><rect x="202" y="69" width="24" height="9" rx="2"/></g>
+        <rect x="54" y="90" width="178" height="24" fill="#050a24"/>
+        <path d="M61 96l5 4-5 4" fill="none" stroke="#00bfa6" stroke-width="2"/>
+        <rect x="71" y="98" width="52" height="4" fill="#c9d0f2"/><rect x="128" y="96" width="5" height="8" fill="#9f85ff"/>
+      </symbol>
     </svg>
 
     <main>
@@ -460,6 +478,7 @@ data:
 
     <script>
       // One entry per service. To add one: a line here and an m-<id> drawing above.
+      // port: only for a service that Caddy doesn't front.
       const services = [
         {id: "status", name: "Status board", glaze: "#2fbf55", on: "#08230f", points: [
           "The board from brick9000's screen, read-only",
@@ -534,9 +553,14 @@ data:
           "Browses the cluster's pods, deployments and nodes",
           "Reads a pod's logs and events",
           "Asks you to sign in"]},
+        {id: "teleport", port: 3080, name: "Teleport", glaze: "#7c5cf0", on: "#fff", points: [
+          "Opens a terminal on the homelab's hosts, in the browser",
+          "Each host dials out to it, so none needs an open port",
+          "Asks you to sign in"]},
       ];
 
-      const url = s => `https://${s.id}.brick.nozdormu.cloud`;
+      const host = s => `${s.id}.brick.nozdormu.cloud${s.port ? `:${s.port}` : ""}`;
+      const url = s => `https://${host(s)}`;
       const paint = (el, s) => { el.style.setProperty("--glaze", s.glaze); el.style.setProperty("--on", s.on); };
       const sheet = document.getElementById("sheet");
       const wall = document.getElementById("wall");
@@ -553,7 +577,7 @@ data:
         }));
         const go = document.getElementById("sheet-go");
         go.href = url(s);
-        go.textContent = `${s.id}.brick.nozdormu.cloud`;
+        go.textContent = host(s);
         sheet.showModal();
       }
 
