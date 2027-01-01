@@ -9,9 +9,9 @@
 # replicates itself: local disks are what it wants), so each node stays on
 # the host its volume is on: one per host, kafka-0 on bricktop, kafka-1 on
 # brick420 (2026-12-10; it was on bricktop beside kafka-0 after brick666
-# died), kafka-2 on brick2000. Any one host can go down and two of three
+# died), kafka-2 on sprawl-worker-4 (2027-01-01; brick2000 before). Any one host can go down and two of three
 # controllers and replicas carry on, so the notification bus keeps carrying
-# brick9000's "can't reach Prometheus" while brick2000 is off.
+# brick9000's "can't reach Prometheus" while one of them is off.
 # Moving a node: delete its PVC and pod, one at a time, and wait for no
 # under-replicated partitions before the next (the quorum is static: a
 # controller on an empty disk rejoins as itself and catches up). Mind the
@@ -64,7 +64,7 @@ spec:
               - key: kubernetes.io/hostname
                 operator: In
                 # Changing this list rolls all three brokers.
-                values: [brick2000, sprawl-worker-2, sprawl-worker-3]
+                values: [sprawl-worker-2, sprawl-worker-3, sprawl-worker-4]
       # One per host: a node on a new volume goes where none is.
       topologySpreadConstraints:
         - maxSkew: 1
