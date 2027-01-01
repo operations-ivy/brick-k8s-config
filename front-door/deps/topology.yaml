@@ -75,6 +75,16 @@ hosts:
     links:
       - {to: switch, medium: wired}
       - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
+  - id: sprawl-worker-4
+    label: sprawl-worker-4
+    kind: node
+    segment: wired
+    addresses: [10.77.0.25, 192.168.1.240]
+    hardware: Pi 5 in a Pironman 5 MAX, NVMe boot and a data NVMe
+    role: k3s worker, in brick2000's place (since 2027-01-01).
+    links:
+      - {to: switch, medium: wired}
+      - {to: router, medium: wifi, note: Wi-Fi off; the watchdog's fallback}
   - id: brick2000
     label: brick2000
     kind: node
