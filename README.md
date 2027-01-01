@@ -305,6 +305,7 @@ NotReady: Wi-Fi doesn't carry k3s any more.
 | sprawl-worker-1 | 10.77.0.22 |
 | sprawl-worker-3 | 10.77.0.23 (`eno2`) |
 | sprawl-worker-2 | 10.77.0.24 |
+| sprawl-worker-4 | 10.77.0.25 |
 | brick9000 (not in the cluster) | 10.77.0.30 |
 
 ## Verify
